@@ -656,17 +656,17 @@ const GEAR_BASES = {
   helmet: ['전술 헬멧', '강화 헬멧', '바이저 헬멧', '정찰 헬멧'],
   armor: ['방탄 조끼', '강화 방탄복', '나노 슈트', '중장갑 흉갑'],
   boots: ['전투화', '경량 부츠', '부스터 부츠', '자석 부츠'],
-  gadget: ['조준 모듈', '재생 칩', '전투 자극제', '과부하 코어'],
+  gadget: ['조준 모듈', '전술 칩', '전투 자극제', '과부하 코어'],
 };
 const GEAR_POOL = {
-  helmet: ['armor', 'hp', 'crit', 'regen'],
-  armor: ['armor', 'hp', 'regen'],
+  helmet: ['armor', 'hp', 'crit'],
+  armor: ['armor', 'hp'],
   boots: ['speed', 'armor', 'hp'],
-  gadget: ['dmg', 'crit', 'regen', 'rate'],
+  gadget: ['dmg', 'crit', 'rate'],
 };
-const STAT_NAMES = { hp: '최대 체력', armor: '방어력', speed: '이동 속도', dmg: '피해량', crit: '치명타', regen: '초당 회복', rate: '연사 속도' };
-const STAT_UNIT = { hp: '', armor: '', speed: '%', dmg: '%', crit: '%', regen: '', rate: '%' };
-const STAT_PER = { hp: 8, armor: 2, speed: 2, dmg: 3, crit: 2, regen: 0.3, rate: 3 };
+const STAT_NAMES = { hp: '최대 체력', armor: '방어력', speed: '이동 속도', dmg: '피해량', crit: '치명타', rate: '연사 속도' };
+const STAT_UNIT = { hp: '', armor: '', speed: '%', dmg: '%', crit: '%', rate: '%' };
+const STAT_PER = { hp: 8, armor: 2, speed: 2, dmg: 3, crit: 2, rate: 3 };
 const RARITY = [
   { name: '일반', color: '#d8d8e0', mul: 1 }, { name: '고급', color: '#6fdc6f', mul: 1.35 },
   { name: '희귀', color: '#6fa8ff', mul: 1.75 }, { name: '영웅', color: '#c98bff', mul: 2.3 },
@@ -688,7 +688,7 @@ function makeGear(level, rarity, slot) {
     const st = pool.splice(Math.random() * pool.length | 0, 1)[0];
     const pts = (1.5 + Math.random() * 1.5) * (1 + level * 0.18) * RARITY[rarity].mul;
     let v = pts * STAT_PER[st];
-    v = st === 'regen' ? Math.round(v * 10) / 10 : Math.max(1, Math.round(v));
+    v = Math.max(1, Math.round(v));
     stats[st] = v;
   }
   const bases = GEAR_BASES[slot];
@@ -1195,6 +1195,8 @@ function migrate(s) {
   s.supplies = Object.assign({ flash: 0, mine: 0, medkit: 0, flare: 0 }, s.supplies);
   s.loadout = Array.isArray(s.loadout) && s.loadout[0] && s.weapons[s.loadout[0]] ? s.loadout : ['pistol', null];
   if (s.supplies && s.supplies.flare === undefined) s.supplies.flare = 2;   // v2.7: flares (gift for existing saves)
+  // v4.3: gear no longer has per-second regeneration -> drop it from owned items
+  (s.inv || []).forEach(it => { if (it && it.stats && 'regen' in it.stats) delete it.stats.regen; if (it && it.name === '재생 칩') it.name = '전술 칩'; });
   return s;
 }
 let _saveTimer = 0;
@@ -1215,8 +1217,8 @@ function importCode(code) {
 function itemById(id) { return S.inv.find(i => i.id === id) || null; }
 function equippedItems() { return Object.values(S.equip).map(itemById).filter(Boolean); }
 function gearTotals() {
-  const t = { hp: 0, armor: 0, speed: 0, dmg: 0, crit: 0, regen: 0, rate: 0 };
-  equippedItems().forEach(it => { for (const k in it.stats) t[k] += it.stats[k]; });
+  const t = { hp: 0, armor: 0, speed: 0, dmg: 0, crit: 0, rate: 0 };
+  equippedItems().forEach(it => { for (const k in it.stats) if (k in t) t[k] += it.stats[k]; });
   return t;
 }
 function playerStats() {
@@ -1238,10 +1240,10 @@ function statsFromCard(card, fairLvl) {
     const sum = st.vit + st.atk + st.def + st.agi, target = 3 * (L - 1);
     for (const k in st) st[k] = sum ? st[k] * target / sum : target / 4;
   }
-  const g = { hp: 0, armor: 0, speed: 0, dmg: 0, crit: 0, regen: 0, rate: 0 };
+  const g = { hp: 0, armor: 0, speed: 0, dmg: 0, crit: 0, rate: 0 };
   (card.gear || []).forEach(it => {
     const f = fairLvl ? (1 + L * 0.18) / (1 + it.level * 0.18) : 1;
-    for (const k in it.stats) g[k] += it.stats[k] * f;
+    for (const k in it.stats) if (k in g) g[k] += it.stats[k] * f;
   });
   return {
     maxHp: Math.round(100 + st.vit * 12 + g.hp + (L - 1) * 4),
@@ -1250,7 +1252,6 @@ function statsFromCard(card, fairLvl) {
     dmgMul: 1 + st.atk * 0.04 + g.dmg / 100,
     rateMul: 1 + st.agi * 0.02 + g.rate / 100,
     crit: 5 + g.crit,
-    regen: g.regen,
     rewardMul: 1,
   };
 }
@@ -1527,7 +1528,7 @@ function startMission(def) {
     const st = applyMods(weaponStats(k, S.weapons[k].lvl), k);   // fitted mod parts (missions only)
     return { key: k, st, ammo: st.mag, reloadT: 0, paint: S.weapons[k].paint };
   });
-  m.player = { x: g.start.cx * T + 8, y: g.start.cy * T + 8, r: 5, hp: ps.maxHp, ps, ang: 0, weapons: pw, cur: 0, fireT: 0, hurtT: 0, regenAcc: 0, look: lookOf(), step: 0 };
+  m.player = { x: g.start.cx * T + 8, y: g.start.cy * T + 8, r: 5, hp: ps.maxHp, ps, ang: 0, weapons: pw, cur: 0, fireT: 0, hurtT: 0, look: lookOf(), step: 0 };
   if (field) fieldInit(m, g);   // helicopter drop-in
   buildBackground(m);
   M = m;
@@ -2051,8 +2052,6 @@ function updateMission(m, dt, inp) {
   const w = curWeapon(m);
   if (w && w.reloadT > 0) { w.reloadT -= dt; if (w.reloadT <= 0) { w.reloadT = 0; w.ammo = w.st.mag; } }
   if (firing) fire(m, p.ang);
-  // regen
-  if (p.ps.regen > 0 && p.hp < p.ps.maxHp) p.hp = Math.min(p.ps.maxHp, p.hp + p.ps.regen * dt);
   p.hurtT -= dt;
   // visibility / flow field
   m.visT -= dt; if (m.visT <= 0) { m.visT = 0.1; updateVis(m); }
@@ -3787,7 +3786,7 @@ const UI = {
       <button data-a="stat" data-k="${k}" ${S.points ? '' : 'disabled'}>+1</button></div>`;
     h += '<h3>현재 전투 능력</h3>';
     const rows = [['최대 체력', ps.maxHp], ['방어력', ps.armor + ` <span class="s">(받는 피해 -${Math.round(100 - 10000 / (100 + ps.armor))}%)</span>`], ['이동 속도', Math.round(ps.speed / 72 * 100) + '%'],
-      ['피해량', Math.round(ps.dmgMul * 100) + '%'], ['연사 속도', Math.round(ps.rateMul * 100) + '%'], ['치명타 확률', ps.crit + '%'], ['초당 회복', ps.regen.toFixed(1)], ['임무 보상 보너스', '+' + Math.round((ps.rewardMul - 1) * 100) + '%']];
+      ['피해량', Math.round(ps.dmgMul * 100) + '%'], ['연사 속도', Math.round(ps.rateMul * 100) + '%'], ['치명타 확률', ps.crit + '%'], ['임무 보상 보너스', '+' + Math.round((ps.rewardMul - 1) * 100) + '%']];
     h += rows.map(r => `<div class="stat"><span>${r[0]}</span><b>${r[1]}</b></div>`).join('');
     h += `<h3>기록</h3><div class="stat"><span>완료한 임무</span><b>${S.record.missions}</b></div><div class="stat"><span>처치한 적</span><b>${fmt(S.record.kills)}</b></div><div class="stat"><span>최고 난이도</span><b>${S.record.best ? 'Lv ' + S.record.best : '-'}</b></div>`;
     return ['캐릭터', h];
@@ -3917,7 +3916,7 @@ const UI = {
         : `<div class="slot"><img src="${this.icon('gear', s, '#2e3448')}" style="opacity:.5"><span style="color:var(--dim)">${GEAR_SLOTS[s]} 없음</span></div>`;
     }).join('') + '</div>';
     const g = gearTotals();
-    h += '<div class="s" style="margin-bottom:8px">장비 합계: ' + (Object.keys(g).filter(k => g[k]).map(k => `${STAT_NAMES[k]} +${k === 'regen' ? g[k].toFixed(1) : g[k]}${STAT_UNIT[k]}`).join(' · ') || '없음') + '</div>';
+    h += '<div class="s" style="margin-bottom:8px">장비 합계: ' + (Object.keys(g).filter(k => g[k]).map(k => `${STAT_NAMES[k]} +${g[k]}${STAT_UNIT[k]}`).join(' · ') || '없음') + '</div>';
     const list = S.inv.filter(it => !Object.values(S.equip).includes(it.id)).sort((a, b) => b.rarity - a.rarity || b.level - a.level);
     h += `<h3>보관함 ${S.inv.length}/${INV_MAX} <button class="small" data-a="gsellall" style="float:right">일반 등급 일괄 판매</button></h3>`;
     h += list.length ? '<div class="grid">' + list.map(it => `<div class="card" data-a="gsel" data-id="${it.id}" style="border-color:${RARITY[it.rarity].color}">
@@ -3933,7 +3932,7 @@ const UI = {
     h += '<h3>능력치' + (eq && !equipped ? ' (현재 장착 장비와 비교)' : '') + '</h3>';
     keys.forEach(k => {
       const v = it.stats[k] || 0, o = eq && !equipped ? (eq.stats[k] || 0) : null, diff = o === null ? 0 : v - o;
-      h += `<div class="stat"><span>${STAT_NAMES[k]}</span><b>+${k === 'regen' ? v.toFixed(1) : v}${STAT_UNIT[k]} ${o !== null && diff ? `<span class="${diff > 0 ? 'up' : 'down'}">(${diff > 0 ? '+' : ''}${k === 'regen' ? diff.toFixed(1) : diff})</span>` : ''}</b></div>`;
+      h += `<div class="stat"><span>${STAT_NAMES[k]}</span><b>+${v}${STAT_UNIT[k]} ${o !== null && diff ? `<span class="${diff > 0 ? 'up' : 'down'}">(${diff > 0 ? '+' : ''}${diff})</span>` : ''}</b></div>`;
     });
     h += `<h3>도색 (◈100)</h3><div>${PAINTS.map(c => `<span class="sw ${c === it.color ? 'on' : ''}" style="background:${c}" data-a="gpaint" data-id="${it.id}" data-c="${c}"></span>`).join('')}</div>`;
     h += `<div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
@@ -5072,7 +5071,7 @@ function f3Render(ctx, m, t, dt) {
   const cw = curWeapon(m), scoped = cw && cw.st.snipe;
   if (!scoped) F3.ads = false;
   const zw = F3.ads && scoped && playing && !p.riding && !Game.paused && cw.reloadT <= 0 ? 1 : 0;
-  F3.zoom = zw > F3.zoom ? Math.min(1, F3.zoom + dt / F3_ZOOM.time) : Math.max(0, F3.zoom - dt / F3_ZOOM.time);
+  F3.zoom = zw ? Math.min(1, F3.zoom + dt / F3_ZOOM.time) : Math.max(0, F3.zoom - dt / F3_ZOOM.time);
   const fov = F3.fov + (F3_ZOOM.fov - F3.fov) * F3.zoom;
   if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
   cam.position.set(p.x, eye, p.y); cam.lookAt(p.x + Math.cos(F3.yaw) * Math.cos(pitch), eye - Math.sin(pitch), p.y + Math.sin(F3.yaw) * Math.cos(pitch)); cam.updateMatrixWorld();
