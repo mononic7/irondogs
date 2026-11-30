@@ -628,6 +628,7 @@ const MODS = {
 };
 const MOD_WEAPON_SLOTS = { pistol: ['mag', 'muzzle', 'ammo'], smg: ['mag', 'muzzle', 'ammo'], shotgun: ['mag', 'muzzle', 'ammo'], flamer: ['mag'], launcher: ['mag', 'muzzle'], sniper: ['mag', 'muzzle', 'ammo'], laser: ['mag', 'ammo'] };
 const MOD_MAX = 30, MOD_SELL = 60, MOD_PIERCE_COST = 0.25;           // stash size, sell price base, pierce damage cost (divided by rarity mul)
+const MED_DROP_ENEMY = 0.05, MED_DROP_CRATE = 0.075;   // med kit pickup: chance per kill / per broken crate (v4.4: halved from 0.10 / 0.15)
 const MOD_DROP_WIN = 0.4, MOD_DROP_ENEMY = 0.02, MOD_BURN_TIME = 3;    // chance of a part on success / per kill, burn duration (s)
 const MOD_BOX = lvl => 700 + lvl * 50;                                 // shop "parts box" price
 const WEAPON_ORDER = ['pistol', 'smg', 'shotgun', 'flamer', 'launcher', 'sniper', 'laser'];
@@ -1727,7 +1728,7 @@ function killEnemy(m, e) {
   SFX.play('die', 60, e.x, e.y);
   const r = e.minion ? 1 : Math.random();   // boss minions drop nothing
   if (r < 0.65) m.pickups.push({ type: 'credit', x: e.x, y: e.y, val: Math.round(e.d.cr * (0.7 + Math.random() * 0.6) * (1 + 0.15 * (m.L - 1))), bob: 0 });
-  else if (r < 0.75) m.pickups.push({ type: 'med', x: e.x, y: e.y, bob: 0 });
+  else if (r < 0.65 + MED_DROP_ENEMY) m.pickups.push({ type: 'med', x: e.x, y: e.y, bob: 0 });
   if (e.d.unique) {
     m.pickups.push({ type: 'gear', x: e.x - 6, y: e.y, item: makeGear(m.L + 1, Math.max(2, rollRarity(m.L, 45))), bob: 0 });
     m.pickups.push({ type: 'credit', x: e.x + 6, y: e.y + 4, val: Math.round(e.d.cr * (1 + 0.15 * (m.L - 1))), bob: 0 });
@@ -1743,7 +1744,7 @@ function damageTile(m, x, y, dmg) {
     if (m.crateHp[k] <= 0) {
       m.tiles[k] = TILE_FLOOR; puff(m, i * T + 8, j * T + 8, 10, ['#8a6136', '#5a3d22', '#b08250'], 45, 0.5); SFX.play('hit', 0, i * T + 8, j * T + 8);
       if (Math.random() < 0.35) m.pickups.push({ type: 'credit', x: i * T + 8, y: j * T + 8, val: 8 + m.L * 3, bob: 0 });
-      else if (Math.random() < 0.15) m.pickups.push({ type: 'med', x: i * T + 8, y: j * T + 8, bob: 0 });
+      else if (Math.random() < MED_DROP_CRATE) m.pickups.push({ type: 'med', x: i * T + 8, y: j * T + 8, bob: 0 });
       m.flowT = 0;
     }
   } else if (t === TILE_BARREL) {
