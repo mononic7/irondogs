@@ -132,6 +132,8 @@ input[type=text] { font: inherit; color: var(--txt); background: #0b0c12; border
 .cstar.ok { color: var(--acc); }
 .credits { position: absolute; left: max(10px, env(safe-area-inset-left)); top: 30px; font-size: 12px; color: var(--acc); font-weight: 700; text-shadow: 1px 1px 0 #000; pointer-events: none !important; }
 #cv3 { position: absolute; display: none; background: #000; }
+.scopebtn { position: absolute; display: none; right: max(92px, calc(env(safe-area-inset-right) + 82px)); bottom: max(110px, calc(env(safe-area-inset-bottom) + 104px)); width: 62px; height: 40px; border-radius: 10px; padding: 0; font-size: 12px; background: rgba(31,35,51,.75); border: 2px solid rgba(160,200,255,.55); touch-action: none; }
+.scopebtn.on { background: rgba(60,120,200,.75); border-color: #bfe0ff; }
 .firebtn { position: absolute; display: none; right: max(92px, calc(env(safe-area-inset-right) + 82px)); bottom: max(22px, env(safe-area-inset-bottom)); width: 78px; height: 78px; border-radius: 50%; padding: 0; font-size: 14px; background: rgba(170,50,35,.55); border: 2px solid rgba(255,140,120,.7); touch-action: none; }
 #touch { position: absolute; inset: 0; display: none; }
 #touch.on { display: block; }
@@ -253,6 +255,7 @@ textarea { width: 100%; height: 80px; background: #0b0c12; color: var(--txt); bo
     <div class="weapon" id="uWeapon"><img id="uWImg"><div><b id="uWName"></b><span id="uAmmo"></span><div class="rl"><i id="uRl"></i></div></div></div>
     <button class="reload" id="bReload">재장전</button>
     <button class="firebtn" id="bFire">발사</button>
+    <button class="scopebtn" id="bScope">조준경</button>
     <div class="supplies">
       <button class="nade" id="bNade" data-k="grenade"><i></i><span id="uNade">0</span></button>
       <button class="nade" id="bFlash" data-k="flash"><i></i><span>0</span></button>
@@ -416,6 +419,8 @@ const WEAPON_ICONS = {
     '.kVVVVVVk....kk.', '..kkkkkkvvk.....', '.......kkkk.....'],
   launcher: ['................', '..kkkkkkkkkkk...', '.kVVVVVVVVVVVkk.', 'kVVkkkkkkkkVVVGk', 'kVVVVVVVVVVVVVGk',
     '.kvvvkvvvvvvvkk.', '..kkkkvvk.kkk...', '.....kkkk.......'],
+  sniper: ['.....kkkkkk.....', '.....kgggCk.....', 'kkk..kkkkkk.....', 'knnkkVVVVVVkkkkk', 'knnnnvvvvvvVVVVk',
+    'kkknnkvvk.kkkkkk', '...kkkvvk.......', '.....kkkk.......'],
   laser: ['................', 'kkkkkkkkkkkkk...', 'kVVVVVVVVVVVVkkk', 'kvvvvvcccccvvCCk', 'kkkkvvkkkkkkkkkk',
     '...kvvk.........', '...kkkk.........', '................'],
 };
@@ -573,6 +578,8 @@ const WEAPONS = {
   shotgun:  { name: '산탄총',     dmg: 8,  rate: 1.5, mag: 6,   reload: 1.8, spread: 24, speed: 300, range: 140, price: 2500, pellets: 6, desc: '근거리 한 방이 강력하다.' },
   flamer:   { name: '화염방사기', dmg: 3,  rate: 22,  mag: 120, reload: 2.2, spread: 16, speed: 170, range: 85,  price: 4000, pierce: true, flame: true, desc: '적을 관통하는 불길.' },
   launcher: { name: '유탄발사기', dmg: 45, rate: 1,   mag: 4,   reload: 2.2, spread: 2,  speed: 210, range: 210, price: 6000, explode: 30, desc: '광역 폭발. 상자·발전기 파괴에 유리.' },
+  // sniper: snipe = long white tracer, far = enemies at least this far away (world units) always take a critical hit (x2)
+  sniper:   { name: '저격총',     dmg: 70, rate: 0.8, mag: 5,   reload: 2.3, spread: 0,  speed: 800, range: 460, price: 7500, snipe: true, far: 140, desc: '한 발이 강력하고 멀리 간다. 9칸 넘게 떨어진 적은 무조건 치명타(×2). 1인칭에서 조준경.' },
   laser:    { name: '레이저 소총', dmg: 30, rate: 2,  mag: 8,   reload: 1.6, spread: 0,  speed: 0,   range: 300, price: 9000, beam: true, pierce: true, desc: '즉시 명중, 일렬 관통.' },
 };
 // hand grenade: bought in the shop (consumable), thrown with G / the HUD button, missions only (not in battles)
@@ -619,11 +626,11 @@ const MODS = {
   pierce:   { name: '관통탄', slot: 'ammo', base: 0, icon: '➤', no: ['laser'] },
   incend:   { name: '소이탄', slot: 'ammo', base: 0.30, icon: '✹' },
 };
-const MOD_WEAPON_SLOTS = { pistol: ['mag', 'muzzle', 'ammo'], smg: ['mag', 'muzzle', 'ammo'], shotgun: ['mag', 'muzzle', 'ammo'], flamer: ['mag'], launcher: ['mag', 'muzzle'], laser: ['mag', 'ammo'] };
+const MOD_WEAPON_SLOTS = { pistol: ['mag', 'muzzle', 'ammo'], smg: ['mag', 'muzzle', 'ammo'], shotgun: ['mag', 'muzzle', 'ammo'], flamer: ['mag'], launcher: ['mag', 'muzzle'], sniper: ['mag', 'muzzle', 'ammo'], laser: ['mag', 'ammo'] };
 const MOD_MAX = 30, MOD_SELL = 60, MOD_PIERCE_COST = 0.25;           // stash size, sell price base, pierce damage cost (divided by rarity mul)
 const MOD_DROP_WIN = 0.4, MOD_DROP_ENEMY = 0.02, MOD_BURN_TIME = 3;    // chance of a part on success / per kill, burn duration (s)
 const MOD_BOX = lvl => 700 + lvl * 50;                                 // shop "parts box" price
-const WEAPON_ORDER = ['pistol', 'smg', 'shotgun', 'flamer', 'launcher', 'laser'];
+const WEAPON_ORDER = ['pistol', 'smg', 'shotgun', 'flamer', 'launcher', 'sniper', 'laser'];
 const MAX_WLVL = 10;
 function weaponStats(key, lvl) {
   const b = WEAPONS[key];
@@ -1353,6 +1360,7 @@ const SFX = (() => {
     flamer: () => noise(0.12, 900, 300, 0.12, 'bandpass'),
     launcher: () => { tone(220, 90, 0.18, 0.25, 'sawtooth'); noise(0.1, 800, 200, 0.3); },
     laser: () => { tone(1800, 300, 0.18, 0.18, 'sawtooth'); },
+    sniper: () => { noise(0.22, 5200, 300, 0.7); tone(180, 50, 0.22, 0.32, 'square'); tone(1100, 200, 0.08, 0.1, 'sawtooth'); },
     enemyShot: () => { tone(700, 200, 0.1, 0.1, 'square'); },
     boom: () => { noise(0.9, 1400, 50, 1.0); tone(70, 22, 0.7, 0.6, 'sine'); tone(140, 40, 0.25, 0.3, 'triangle'); noise(0.35, 3000, 600, 0.35, 'bandpass'); },
     hit: () => tone(220, 110, 0.05, 0.12),
@@ -1660,7 +1668,8 @@ function fire(m, ang) {
       const a = ang + (Math.random() - 0.5) * st.spread * Math.PI / 180, sp = st.speed * (st.flame ? (0.8 + Math.random() * 0.4) : 1);
       const c = crit();
       m.bullets.push({ x: mx, y: my, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, dmg: st.dmg * ps.dmgMul * (c ? 2 : 1), crit: c, life: st.range / sp, from: 'p',
-        pierce: !!st.pierce, explode: st.explode || 0, flame: !!st.flame, hit: st.pierce ? new Set() : null, key: w.key, burn: st.burn || 0, silent: st.silent || 0 });
+        pierce: !!st.pierce, explode: st.explode || 0, flame: !!st.flame, hit: st.pierce ? new Set() : null, key: w.key, burn: st.burn || 0, silent: st.silent || 0,
+        snipe: !!st.snipe, far: st.far || 0, ox: mx, oy: my });
     }
   }
   if (!st.flame) puff(m, mx, my, 2, ['#fff2a8', '#f7d54a'], 30, 0.08);
@@ -2188,6 +2197,7 @@ function updateBullets(m, dt) {
           if ((e.x - b.x) ** 2 + (e.y - b.y) ** 2 < rr * rr) {
             if (b.hit) { if (b.hit.has(e)) continue; b.hit.add(e); }
             if (b.explode) { explode(m, b.x, b.y, b.explode, b.dmg); return false; }
+            if (b.far && !b.crit && (b.x - b.ox) ** 2 + (b.y - b.oy) ** 2 >= b.far * b.far) { b.crit = true; b.dmg *= 2; }   // sniper: far away = critical
             damageEnemy(m, e, b.dmg, Math.atan2(b.vy, b.vx), b.crit, b);
             if (!b.pierce) return false;
             break;
@@ -2344,6 +2354,13 @@ function renderMission(ctx, m, t) {
     ctx.lineWidth = locked ? 1 : 0.6; ctx.beginPath(); ctx.moveTo(e.x, e.y); ctx.lineTo(ex, ey); ctx.stroke();
     ctx.fillStyle = 'rgba(255,60,40,0.9)'; ctx.fillRect(ex - 1, ey - 1, 2, 2);
   });
+  // my sniper rifle: a faint red aiming line up to the first wall
+  { const w = curWeapon(m);
+    if (w && w.st.snipe && m.state === 'play' && !p.dead && !p.riding && w.reloadT <= 0) {
+      let ex = p.x, ey = p.y; for (let d = 8; d < w.st.range; d += 3) { const x = p.x + Math.cos(p.ang) * d, y = p.y + Math.sin(p.ang) * d; if (solidPx(m, x, y)) break; ex = x; ey = y; }
+      ctx.strokeStyle = 'rgba(255,60,50,0.5)'; ctx.lineWidth = 0.6; ctx.beginPath(); ctx.moveTo(p.x + Math.cos(p.ang) * 8, p.y + Math.sin(p.ang) * 8); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,70,60,0.8)'; ctx.fillRect(ex - 0.75, ey - 0.75, 1.5, 1.5);
+    } }
   if (m.dog) renderMissionDog(ctx, m, t);
   // player
   if (m.state !== 'dead' && !p.dead && !p.riding) {
@@ -4256,12 +4273,15 @@ const F3 = {
   locked: false, noLock: false, fireHeld: false, tapFire: 0,
   touch: typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches,   // touch device (also switched by the last pointer used)
   target: null,        // enemy under the crosshair
+  ads: false, zoom: 0, // sniper scope: wanted (right mouse / Z / touch button) and how far it is in (0..1)
   m: null,
 };
 // enemy falls: seconds to tip over / lie / sink, how many at once
 const F3_CORPSE = { normal: { fall: 0.32, lie: 1.4, sink: 0.7 }, big: { fall: 0.8, lie: 3.5, sink: 1.2 }, max: 30 };
 // marks on walls: how many of each are kept (oldest go first), size in world units
 const F3_MARK = { hole: { max: 180, size: [1.8, 2.6] }, burn: { max: 60, size: [2.2, 3] }, blood: { max: 90, size: [4, 7.5] }, scorch: { max: 40, size: [9, 15] } };
+// sniper scope: field of view when fully in, seconds to go in / out (a lens change - the camera does not move)
+const F3_ZOOM = { fov: 20, time: 0.12 };
 const F3_GLOW_MAX = 2200, F3_SMOKE_MAX = 500, F3_SHADOW_MAX = 300;
 // first-person weapon shapes: bw / tw = half width at the bottom / at the muzzle, ty = muzzle height above the screen bottom,
 // kick = how far it jumps when fired (the weapon only - the camera never moves), fl = muzzle flash size
@@ -4271,6 +4291,7 @@ const F3_GUN = {
   shotgun:  { bw: 19, tw: 7,   ty: 66, kick: 7,   fl: 24, pump: 1 },
   flamer:   { bw: 22, tw: 8,   ty: 60, kick: 0.4, fl: 0,  tank: 1 },
   launcher: { bw: 26, tw: 11,  ty: 62, kick: 8,   fl: 20 },
+  sniper:   { bw: 14, tw: 3.5, ty: 74, kick: 9,   fl: 16, scope: 1 },
   laser:    { bw: 15, tw: 4,   ty: 64, kick: 1.5, fl: 9,  glow: 1 },
 };
 
@@ -4914,6 +4935,7 @@ function f3Build(m) {
   F3.Sm = f3MakePts(F3_SMOKE_MAX, false); F3.G = f3MakePts(F3_GLOW_MAX, true);
   F3.Sm.obj.renderOrder = 1; F3.G.obj.renderOrder = 2; sc.add(F3.Sm.obj); sc.add(F3.G.obj);
   f3InitMarks();
+  F3.ads = false; F3.zoom = 0;
   F3.wKey = null; F3.swapT = 0; F3.shotT = 9; F3.hitT = 0; F3.killT = 0; F3.killN = m.kills; F3.warn = null;
   // face the longest open direction at the start
   const p = m.player; let best = 0, bd = -1;
@@ -5001,16 +5023,16 @@ function f3Show(on) {
   if (F3.shown === on || !F3.cv) return;
   F3.shown = on; F3.cv.style.display = on ? 'block' : 'none'; cv.style.background = on ? 'transparent' : '';
   if (!on) {
-    $('bFire').style.display = 'none'; if (document.pointerLockElement) document.exitPointerLock();
+    $('bFire').style.display = 'none'; $('bScope').style.display = 'none'; F3.ads = false; F3.zoom = 0; if (document.pointerLockElement) document.exitPointerLock();
     if (cv.width !== VW * RS) { cv.width = VW * RS; cv.height = VH * RS; }   // back to the classic 800x450 canvas
     ctx.setTransform(RS, 0, 0, RS, 0, 0); ctx.imageSmoothingEnabled = false; F3.w = 0;
   }
 }
 function f3FindTarget(m) {
-  const p = m.player; let best = null, bd = 1e9;
+  const p = m.player, w = curWeapon(m), rg = w && w.st.snipe ? w.st.range : 240; let best = null, bd = 1e9;
   m.enemies.forEach(e => {
     if (e.hidden) return;
-    const d = Math.hypot(e.x - p.x, e.y - p.y); if (d > 240 || d >= bd || d < 1) return;
+    const d = Math.hypot(e.x - p.x, e.y - p.y); if (d > rg || d >= bd || d < 1) return;
     const da = Math.abs(((Math.atan2(e.y - p.y, e.x - p.x) - F3.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
     if (da > Math.atan2(e.r + 2, d) + (F3.touch ? 0.04 : 0) || !losClear(m, p.x, p.y, e.x, e.y)) return;
     bd = d; best = e;
@@ -5046,6 +5068,13 @@ function f3Render(ctx, m, t, dt) {
   // riding the helicopter: the view sits in it, looks along the flight path and tilts down smoothly with the height
   const cam = F3.cam; let eye = m.state === 'dead' ? 3.5 : F3.eye, pitch = 0;
   if (p.riding && hl) { const alt = f3HeliAlt(hl); F3.yaw = hl.ang; eye = Math.max(F3.eye, alt + 11); pitch = 0.34 * Math.min(1, alt / 45); }
+  // sniper scope: zoom = narrower field of view (only with the sniper rifle, not while reloading / riding / dead)
+  const cw = curWeapon(m), scoped = cw && cw.st.snipe;
+  if (!scoped) F3.ads = false;
+  const zw = F3.ads && scoped && playing && !p.riding && !Game.paused && cw.reloadT <= 0 ? 1 : 0;
+  F3.zoom = zw > F3.zoom ? Math.min(1, F3.zoom + dt / F3_ZOOM.time) : Math.max(0, F3.zoom - dt / F3_ZOOM.time);
+  const fov = F3.fov + (F3_ZOOM.fov - F3.fov) * F3.zoom;
+  if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
   cam.position.set(p.x, eye, p.y); cam.lookAt(p.x + Math.cos(F3.yaw) * Math.cos(pitch), eye - Math.sin(pitch), p.y + Math.sin(F3.yaw) * Math.cos(pitch)); cam.updateMatrixWorld();
   F3.target = playing && !p.riding ? f3FindTarget(m) : null;
 
@@ -5183,7 +5212,7 @@ function f3Render(ctx, m, t, dt) {
       } else if (bs.flameT > 0) F3.warn = '화염 방사!';
     }
   }
-  const pk = F3.r.domElement.height / (2 * Math.tan(F3.fov * Math.PI / 360));
+  const pk = F3.r.domElement.height / (2 * Math.tan(cam.fov * Math.PI / 360));
   f3FlushPts(F3.G, pk); f3FlushPts(Sm, pk);
   F3.r.render(sc, cam);
   f3Overlay(ctx, m, t);
@@ -5253,7 +5282,7 @@ function f3Overlay(ctx, m, t) {
   F3.hitT -= dt; F3.killT -= dt;
   const w = curWeapon(m);
   let bloom = 0;
-  if (m.state !== 'dead' && !p.dead && w && !p.riding) {
+  if (m.state !== 'dead' && !p.dead && w && !p.riding && F3.zoom < 0.5) {
     // weapon: fixed on screen (no bob); it kicks when fired, sinks while reloading or being swapped
     const g = F3_GUN[w.key] || F3_GUN.pistol, col = w.paint || '#6b6b85';
     if (F3.wRef === w && w.ammo < F3.ammo) F3.shotT = 0;
@@ -5287,8 +5316,18 @@ function f3Overlay(ctx, m, t) {
     poly([mix(L(0), R(0), 0.74), R(0), R(1), mix(L(1), R(1), 0.74)], sh(col, 0.5));
     if (g.pump) { poly([L(0.42), R(0.42), R(0.68), L(0.68)], '#5a3d22'); poly([L(0.42), mix(L(0.42), R(0.42), 0.3), mix(L(0.68), R(0.68), 0.3), L(0.68)], '#94693c'); }
     if (g.glow) { const a = mix(L(0.1), R(0.1), 0.5), b = mix(L(0.92), R(0.92), 0.5), hot = F3.shotT < 0.2 ? 1 : 0.55 + 0.2 * Math.sin(t * 5); ctx.strokeStyle = `rgba(110,235,255,${hot})`; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+    if (g.scope) {   // scope tube on top, lens at the back
+      const a = mix(L(0.32), R(0.32), 0.5), b = mix(L(0.7), R(0.7), 0.5), up = 13, ub = 9;
+      for (const [q, u] of [[mix(L(0.4), R(0.4), 0.5), up * 0.9], [mix(L(0.62), R(0.62), 0.5), ub * 1.05]]) poly([[q[0] - 3, q[1]], [q[0] + 3, q[1]], [q[0] + 2.5, q[1] - u], [q[0] - 2.5, q[1] - u]], '#0b0b12');   // mounts
+      ctx.lineCap = 'round'; ctx.strokeStyle = '#0b0b12'; ctx.lineWidth = 13; ctx.beginPath(); ctx.moveTo(a[0], a[1] - up); ctx.lineTo(b[0], b[1] - ub); ctx.stroke();
+      ctx.strokeStyle = '#1c1e26'; ctx.lineWidth = 10; ctx.stroke(); ctx.strokeStyle = '#5a5f72'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(a[0] - 3, a[1] - up - 3.5); ctx.lineTo(b[0] - 2, b[1] - ub - 3); ctx.stroke(); ctx.lineCap = 'butt';
+      ctx.fillStyle = '#0b0b12'; ctx.beginPath(); ctx.ellipse(b[0], b[1] - ub, 6.5, 4, 0, 0, 6.2832); ctx.fill(); ctx.fillStyle = '#1d5a6a'; ctx.beginPath(); ctx.ellipse(b[0], b[1] - ub, 4, 2.4, 0, 0, 6.2832); ctx.fill();   // front lens
+      ctx.fillStyle = '#0b0b12'; ctx.beginPath(); ctx.ellipse(a[0], a[1] - up, 7, 6, 0, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = '#123a44'; ctx.beginPath(); ctx.ellipse(a[0], a[1] - up, 5, 4.2, 0, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = 'rgba(160,240,255,0.7)'; ctx.fillRect(a[0] - 2.5, a[1] - up - 2.5, 2, 1.5);
+    }
     // sight + muzzle
-    { const a = mix(L(0.9), R(0.9), 0.5); ctx.fillStyle = '#0b0b12'; ctx.fillRect(a[0] - 1.5, a[1] - 6, 3, 6); }
+    if (!g.scope) { const a = mix(L(0.9), R(0.9), 0.5); ctx.fillStyle = '#0b0b12'; ctx.fillRect(a[0] - 1.5, a[1] - 6, 3, 6); }
     ctx.fillStyle = '#15161c'; ctx.beginPath(); ctx.ellipse(tx, ty, g.tw + 1, Math.max(2.2, g.tw * 0.5), 0, 0, 6.2832); ctx.fill();
     ctx.fillStyle = '#000'; ctx.beginPath(); ctx.ellipse(tx, ty, g.tw * 0.6, Math.max(1.2, g.tw * 0.28), 0, 0, 6.2832); ctx.fill();
     if (g.tank) { ctx.fillStyle = `rgba(120,190,255,${0.7 + 0.3 * Math.sin(t * 40)})`; ctx.fillRect(tx - 1, ty - 4, 2, 3); }
@@ -5296,6 +5335,7 @@ function f3Overlay(ctx, m, t) {
     ctx.fillStyle = '#0b0b12'; ctx.beginPath(); ctx.ellipse(bx + g.bw * 0.55, by - 11, 13, 10, 0, 0, 6.2832); ctx.fill();
     ctx.fillStyle = p.look && p.look.s || '#e9b48a'; ctx.beginPath(); ctx.ellipse(bx + g.bw * 0.55, by - 11, 12, 9, 0, 0, 6.2832); ctx.fill();
   }
+  if (F3.zoom > 0.02) f3Scope(ctx, F3.zoom, t);
   if (playing && !p.riding) {
     // crosshair: red on an enemy, opens with the weapon's spread and when firing; reload ring; hit / kill marks
     const cx = VW / 2, cy = VH / 2, c = F3.target ? '#ff5544' : '#ffffff', gap = 2.5 + (w ? Math.min(10, w.st.spread * 0.3) : 0) + bloom * 2.5;
@@ -5317,6 +5357,8 @@ function f3Overlay(ctx, m, t) {
   if (p.hurtT > 0) { ctx.fillStyle = 'rgba(200,30,30,0.2)'; ctx.fillRect(0, 0, VW, VH); }
   if (p.hp < p.ps.maxHp * 0.25 && playing && !p.dead) { ctx.fillStyle = `rgba(200,0,0,${0.08 + 0.06 * Math.sin(t * 6)})`; ctx.fillRect(0, 0, VW, VH); }
   $('bFire').style.display = F3.touch ? 'block' : 'none';
+  const sb = $('bScope'), sOn = F3.touch && w && w.st.snipe && playing && !p.riding;
+  sb.style.display = sOn ? 'block' : 'none'; if (sOn) sb.classList.toggle('on', F3.ads);
   if (playing && !p.riding && !Game.paused && !F3.touch && !F3.locked && !F3.noLock) {
     ctx.font = 'bold 9px sans-serif'; ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(VW / 2 - 92, 24, 184, 14);
@@ -5365,6 +5407,19 @@ function f3Atmos(ctx, m, t) {
   }
 }
 // small north-up map around the player (explored tiles only) with a direction arrow
+// sniper scope picture: black outside a circle, thin cross lines with marks, a dark rim
+function f3Scope(ctx, z, t) {
+  const cx = VW / 2, cy = VH / 2, r = VH * (0.3 + 0.16 * z);
+  ctx.save(); ctx.globalAlpha = Math.min(1, z * 1.6);
+  ctx.fillStyle = '#000'; ctx.beginPath(); ctx.rect(0, 0, VW, VH); ctx.arc(cx, cy, r, 0, 6.2832, true); ctx.fill();
+  const g = ctx.createRadialGradient(cx, cy, r * 0.78, cx, cy, r); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.85)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, r, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.85)';
+  ctx.fillRect(cx - r, cy - 0.3, r - 6, 0.6); ctx.fillRect(cx + 6, cy - 0.3, r - 6, 0.6); ctx.fillRect(cx - 0.3, cy + 6, 0.6, r - 6); ctx.fillRect(cx - 0.3, cy - r, 0.6, r - 6);
+  ctx.fillRect(cx - r, cy - 1, r * 0.45, 2); ctx.fillRect(cx + r * 0.55, cy - 1, r * 0.45, 2); ctx.fillRect(cx - 1, cy + r * 0.55, 2, r * 0.45);
+  for (let k = 1; k <= 4; k++) { const d = 6 + k * 7; ctx.fillRect(cx + d - 0.5, cy - 2, 1, 4); ctx.fillRect(cx - d - 0.5, cy - 2, 1, 4); ctx.fillRect(cx - 2, cy + d - 0.5, 4, 1); }
+  ctx.restore();
+}
 function f3Radar(ctx, m, t) {
   const p = m.player, R = 13, s = 2, size = R * 2 * s, ox = 6, oy = 40, pi = p.x / T, pj = p.y / T;
   const X = i => ox + (i - pi + R) * s, Y = j => oy + (j - pj + R) * s;
@@ -5394,7 +5449,7 @@ function f3Radar(ctx, m, t) {
 function f3ReadInput(dt, inp, keys, sticks, mouse) {
   if (M && M.player.riding && M.heli) F3.yaw = M.heli.ang;   // riding the helicopter: the view follows the flight
   if (M && M.state === 'play' && !Game.paused && !M.player.riding) f3Separate(M, F3.yaw);
-  F3.yaw += ((keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0)) * F3.keyTurn * dt;
+  F3.yaw += ((keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0)) * F3.keyTurn * dt * f3ZoomK();
   let f = 0, s = 0;
   if (keys.KeyW || keys.ArrowUp) f += 1; if (keys.KeyS || keys.ArrowDown) f -= 1;
   if (keys.KeyD) s += 1; if (keys.KeyA) s -= 1;
@@ -5428,7 +5483,9 @@ function f3Threats(m) {
   });
   return out;
 }
-function f3Turn(dx, k) { F3.yaw += Math.max(-150, Math.min(150, dx)) * k * ((S && S.settings && S.settings.sens) || 1); }   // S.settings.sens: look sensitivity chosen in the settings
+function f3Turn(dx, k) { F3.yaw += Math.max(-150, Math.min(150, dx)) * k * ((S && S.settings && S.settings.sens) || 1) * f3ZoomK(); }
+// turning slows down with the scope in, so the picture moves at the same speed on screen
+function f3ZoomK() { return F3.cam && F3.zoom > 0 ? F3.cam.fov / F3.fov : 1; }   // S.settings.sens: look sensitivity chosen in the settings
 
 // ===================================================================
 // room3d.js - walking around the armory in first person (Three.js, uses the fps3d.js renderer)
@@ -5540,7 +5597,7 @@ function w3Build() {
   if (W3.floorTex) W3.floorTex.dispose();
   (W3.wallTex || []).forEach(t => t.dispose());
   const sc = F3.scene = new THREE.Scene(), { Wt, Ht, z0 } = w3Room(), WH = ROOM3D.wallH;
-  F3.m = W3; F3.pool = []; W3.cards = []; W3.decals = [];
+  F3.m = W3; F3.pool = []; F3.zoom = 0; F3.ads = false; F3.cam.fov = F3.fov; F3.cam.updateProjectionMatrix(); W3.cards = []; W3.decals = [];
   W3.built = w3Sig();
   sc.background = new THREE.Color('#0b0c12'); sc.fog = new THREE.Fog(new THREE.Color('#0b0c12'), 120, 520);
   // floor: the top-down floor without the wall row, with the rugs painted on
@@ -5716,6 +5773,7 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (Game.mode === 'mission' && !Game.paused && M && M.state === 'play' && $('modal').classList.contains('hidden')) {
     if (e.code === 'KeyR') reload(M);
+    if (e.code === 'KeyZ') F3.ads = !F3.ads;   // sniper scope on / off (first person)
     if (e.code === 'KeyQ' || e.code === 'Digit1' || e.code === 'Digit2') swapWeapon(M);
     if (e.code === 'KeyM' || e.code === 'Tab') { Game.mapHeld = true; e.preventDefault(); }
     const sk = { KeyG: 'grenade', KeyF: 'flash', KeyT: 'flare', KeyE: 'mine', KeyH: 'medkit' }[e.code];
@@ -5743,6 +5801,7 @@ touch.addEventListener('pointerdown', e => {
     F3.touch = false;
     if (W3.on) { W3.md = { lx: e.clientX, ox: e.clientX, oy: e.clientY, moved: 0 }; touch.setPointerCapture(e.pointerId); return; }   // armory walk: drag = look, click = use
     if (fps && !F3.locked && !F3.noLock) { f3Lock(); return; }   // first click only grabs the mouse
+    if (fps && e.button === 2) { F3.ads = true; return; }          // right button held = sniper scope
     mouse.down = true; touch.setPointerCapture(e.pointerId); return;
   }
   F3.touch = true;
@@ -5767,6 +5826,7 @@ touch.addEventListener('pointermove', e => {
   stickEl(s.side).firstChild.style.transform = `translate(${dx}px,${dy}px)`;
 });
 function endStick(e) {
+  if (e.pointerType === 'mouse' && e.button === 2) { F3.ads = false; return; }
   if (e.pointerType === 'mouse') { if (W3.md) { if (W3.md.moved < 6 && e.type === 'pointerup') walkTap(e.clientX, e.clientY); W3.md = null; } mouse.down = false; return; }
   const s = sticks[e.pointerId]; if (!s) return;
   const quick = performance.now() - s.t0 < 250 && s.moved < 14 && e.type === 'pointerup';
@@ -5783,6 +5843,7 @@ $('bMap').addEventListener('pointerdown', e => { Game.mapHeld = true; e.stopProp
 $('bPause').addEventListener('click', () => { Game.paused = true; UI.openPanel('pause'); });
 $('uWeapon').addEventListener('click', () => M && swapWeapon(M));
 $('bReload').addEventListener('click', () => M && reload(M));
+$('bScope').addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); F3.ads = !F3.ads; SFX.play('click'); });
 // throw buttons (grenade, flashbang): quick tap = auto-throw at the nearest enemy in front.
 // press + drag = aim: the aiming ring sits at the centre of the right half of the screen and the finger's offset from that
 // centre picks direction and distance (so every direction works although the buttons are at the right edge); release = throw,
