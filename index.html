@@ -84,6 +84,7 @@ input[type=text] { font: inherit; color: var(--txt); background: #0b0c12; border
 .goals .exit { color: #4fe08a; font-weight: 900; }
 .hudbtns { position: absolute; top: max(6px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); display: flex; gap: 6px; }
 .hudbtns button { padding: 6px 12px; background: rgba(22,25,37,.75); }
+#bView { min-width: 44px; color: #9fd0ff; border-color: rgba(120,180,255,.5); }
 .weapon { position: absolute; right: max(10px, env(safe-area-inset-right)); top: 52px; display: flex; gap: 8px; align-items: center; background: rgba(22,25,37,.75); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; font-size: 12px; }
 .weapon img { width: 48px; image-rendering: pixelated; }
 .weapon b { display: block; font-size: 12px; }
@@ -253,7 +254,7 @@ textarea { width: 100%; height: 80px; background: #0b0c12; color: var(--txt); bo
   <section id="hud" class="screen">
     <div class="hp"><div class="hpbar"><i id="uHp"></i></div><span id="uHpT"></span></div>
     <div class="goals" id="uGoals"></div>
-    <div class="hudbtns"><button id="bMap">지도</button><button id="bPause">Ⅱ</button></div>
+    <div class="hudbtns"><button id="bView">2D</button><button id="bMap">지도</button><button id="bPause">Ⅱ</button></div>
     <div class="weapon" id="uWeapon"><img id="uWImg"><div><b id="uWName"></b><span id="uAmmo"></span><div class="rl"><i id="uRl"></i></div></div></div>
     <button class="reload" id="bReload">재장전</button>
     <button class="firebtn" id="bFire">발사</button>
@@ -4566,7 +4567,7 @@ const UI = {
   },
   a_snd() { S.settings.sound = !S.settings.sound; saveGame(); this.render(); },
   // mission view: first-person 3D (default) or the classic top-down 2D. Also on the pause panel: it can be switched in the middle of a mission.
-  a_view() { S.settings.view = S.settings.view === '2d' ? '3d' : '2d'; saveGame(); resetInput(); this.render(); },
+  a_view() { if (Game.mode === 'mission') toggleView(); else { S.settings.view = S.settings.view === '2d' ? '3d' : '2d'; saveGame(); resetInput(); } this.render(); },
   a_gfx() { const q = f3Gfx(); S.settings.gfx = q === F3_GFX.low ? 'mid' : q === F3_GFX.mid ? 'high' : 'low'; saveGame(); this.render(); },
   a_sens() { const sn = S.settings.sens || 1; S.settings.sens = sn < 0.9 ? 1 : sn > 1.1 ? 0.6 : 1.5; saveGame(); this.render(); },
   a_export() { this.sub.code = exportCode(); this.render(); const b = $('codeBox'); b.select(); try { navigator.clipboard.writeText(this.sub.code).then(() => this.toast('백업 코드를 복사했습니다'), () => this.toast('자동 복사가 안 됩니다 — 위 코드를 길게 눌러 복사하세요')); } catch (e) { } },
@@ -4651,6 +4652,8 @@ const UI = {
       if (el._g === key) return;
       el._g = key; el.style.display = !n && k !== 'grenade' ? 'none' : ''; el.lastElementChild.textContent = '×' + n; el.classList.toggle('empty', !n);
     });
+    const bv = $('bView'), vl = F3.ok === false || p.riding ? '' : S.settings.view === '2d' ? '3D' : '2D';   // view switch: shows the view it switches to
+    if (bv._l !== vl) { bv._l = vl; bv.style.display = vl ? '' : 'none'; bv.textContent = vl; bv.title = vl === '3D' ? '1인칭 3D로 바꾸기 (V)' : '탑다운 2D로 바꾸기 (V)'; }
     const b = m.boss, bb = $('bossBar'), showB = b && b.announced && m.enemies.includes(b);
     const bt = $('bBuild'), bl = m.dfn ? defBuildLabel(m) : '';   // defense: [build] button next to a pad
     if (bt._l !== bl) { bt._l = bl; bt.style.display = bl ? 'block' : 'none'; bt.textContent = bl + (bl && !F3.touch ? ' (B)' : ''); }
@@ -6210,6 +6213,14 @@ const keys = {};
 let mouse = { on: false, x: 0, y: 0, down: false };
 const sticks = {};
 function releaseInput() { for (const k in keys) keys[k] = false; Game.mapHeld = false; mouse.down = false; F3.fireHeld = false; F3.tapFire = 0; }
+// switch first person <-> top-down right away during a mission (HUD button / V key / pause menu)
+function toggleView() {
+  if (!S || F3.ok === false || (M && M.player && M.player.riding)) return false;
+  S.settings.view = S.settings.view === '2d' ? '3d' : '2d';
+  if (S.settings.view === '2d' && document.pointerLockElement) document.exitPointerLock();
+  saveGame(); resetInput(); SFX.play('click');
+  return true;
+}
 function resetInput() { releaseInput(); Object.assign(inp, { mx: 0, my: 0, aiming: false, fire: false, autoFire: 0 }); for (const k in sticks) delete sticks[k]; $('stickL').style.display = $('stickR').style.display = 'none'; }
 addEventListener('blur', releaseInput);
 addEventListener('pointerup', e => { if (e.pointerType === 'mouse') mouse.down = false; });   // released outside the touch layer
@@ -6218,6 +6229,7 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (Game.mode === 'mission' && !Game.paused && M && M.state === 'play' && $('modal').classList.contains('hidden')) {
     if (e.code === 'KeyR') reload(M);
+    if (e.code === 'KeyV') toggleView();   // first person <-> top-down
     if (e.code === 'KeyZ') F3.ads = !F3.ads;
     if (e.code === 'KeyB' && M.dfn) defBuild(M);   // defense: build on the pad next to the player   // sniper scope on / off (first person)
     if (e.code === 'KeyQ' || e.code === 'Digit1' || e.code === 'Digit2') swapWeapon(M);
@@ -6286,6 +6298,7 @@ touch.addEventListener('contextmenu', e => e.preventDefault());
 
 $('bMap').addEventListener('pointerdown', e => { Game.mapHeld = true; e.stopPropagation(); });
 ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => $('bMap').addEventListener(ev, () => Game.mapHeld = false));
+$('bView').addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); SFX.init(); toggleView(); });
 $('bPause').addEventListener('click', () => { Game.paused = true; UI.openPanel('pause'); });
 $('uWeapon').addEventListener('click', () => M && swapWeapon(M));
 $('bReload').addEventListener('click', () => M && reload(M));
