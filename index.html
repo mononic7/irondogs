@@ -133,6 +133,8 @@ input[type=text] { font: inherit; color: var(--txt); background: #0b0c12; border
 .credits { position: absolute; left: max(10px, env(safe-area-inset-left)); top: 30px; font-size: 12px; color: var(--acc); font-weight: 700; text-shadow: 1px 1px 0 #000; pointer-events: none !important; }
 #cv3 { position: absolute; display: none; background: #000; }
 .scopebtn { position: absolute; display: none; right: max(92px, calc(env(safe-area-inset-right) + 82px)); bottom: max(110px, calc(env(safe-area-inset-bottom) + 104px)); width: 62px; height: 40px; border-radius: 10px; padding: 0; font-size: 12px; background: rgba(31,35,51,.75); border: 2px solid rgba(160,200,255,.55); touch-action: none; }
+.buildbtn { position: absolute; display: none; left: 50%; transform: translateX(-50%); bottom: max(84px, calc(env(safe-area-inset-bottom) + 78px)); padding: 9px 16px; border-radius: 10px; font-size: 13px; font-weight: 700; color: #fff; background: rgba(40,110,60,.85); border: 2px solid #6fdc6f; touch-action: none; z-index: 3; }
+.buildbtn.poor { background: rgba(110,45,40,.85); border-color: #e07060; }
 .scopebtn.on { background: rgba(60,120,200,.75); border-color: #bfe0ff; }
 .firebtn { position: absolute; display: none; right: max(92px, calc(env(safe-area-inset-right) + 82px)); bottom: max(22px, env(safe-area-inset-bottom)); width: 78px; height: 78px; border-radius: 50%; padding: 0; font-size: 14px; background: rgba(170,50,35,.55); border: 2px solid rgba(255,140,120,.7); touch-action: none; }
 #touch { position: absolute; inset: 0; display: none; }
@@ -256,6 +258,7 @@ textarea { width: 100%; height: 80px; background: #0b0c12; color: var(--txt); bo
     <button class="reload" id="bReload">재장전</button>
     <button class="firebtn" id="bFire">발사</button>
     <button class="scopebtn" id="bScope">조준경</button>
+    <button class="buildbtn" id="bBuild"></button>
     <div class="supplies">
       <button class="nade" id="bNade" data-k="grenade"><i></i><span id="uNade">0</span></button>
       <button class="nade" id="bFlash" data-k="flash"><i></i><span>0</span></button>
@@ -728,6 +731,7 @@ const ENEMIES = {
 
 // ---------- missions ----------
 const OBJ_TYPES = {
+  defend: { name: '방어', text: n => `본부를 ${n}차례 공격에서 지키기` },
   kill: { name: '섬멸', text: n => `적 ${n}명 처치` },
   collect: { name: '회수', text: n => `데이터 디스크 ${n}개 회수` },
   destroy: { name: '파괴', text: n => `발전기 ${n}개 파괴` },
@@ -735,6 +739,20 @@ const OBJ_TYPES = {
 };
 const UNIQUE_CHANCE = 0.35;   // chance that the unique enemy appears in a Lv5+ mission
 // ground (field) missions: helicopter drop-in, then reach the landing zone and hold out until the pickup
+// ---------- HQ defense mission (v4.6, defense.js) ----------
+const DEFENSE = {
+  prep: 20, gap: 10,                                  // seconds before the first wave / between waves
+  waves: 3, wavePerLvl: 4, maxWaves: 6,               // waves = 3 + level / 4 (at most 6)
+  base: 5, lvlN: 0.8, perWave: 3, spawnGap: 0.75,     // enemies per wave = 5 + 0.8 x level + 3 x (wave - 1), one every 0.75 s
+  bruteLvl: 4,                                        // the last wave brings a brute from Lv4
+  hqHp: 600, hqLvl: 0.15,                             // HQ health x (1 + 0.15 x (level - 1))
+  aggro: 80, shootRange: 120, padReach: 30,           // enemies turn on the player within 80; ranged ones shoot the HQ from 120; build reach
+  turretCost: 300, barriCost: 120,                    // paid from the player's credits
+  barriHp: 140, barriLvl: 0.15,
+  turret: { range: 140, rate: 3, dmg: 5, lvl: 0.15, speed: 380, spread: 0.06 },
+  rewardMul: 1.3,                                     // reward vs. a normal mission of the same level
+};
+const DEFENSE_NAMES = ['통신 기지 사수', '최후 방어선', '전방 지휘소 방어', '본부 농성', '철벽 작전'];
 const FIELD_CHANCE = 0.4;     // share of offered missions that are ground missions
 const HELI_ETA = 12;          // seconds from calling the helicopter at the landing zone until it lands
 const FIELD_NAMES = ['잿빛 평원', '버려진 마을', '검은 숲', '말라붙은 강변', '폐허 국도', '독수리 고개'];
@@ -1299,11 +1317,15 @@ function addXp(n) {
   return ups;
 }
 function refreshOffers(force) {
-  if (S.offers && !force) return;
+  if (S.offers && !force) {   // (v4.6: an older offer list keeps its missions and gets a defense mission added)
+    if (!S.offers.some(o => o.kind === 'defense')) S.offers.push(makeDefense(S.lvl, (S.offerSeed + 4 * 7919) >>> 0));
+    return;
+  }
   const L = S.lvl;
   const lv = [Math.max(1, L - 1), L, L + 2];
   S.offerSeed = (S.offerSeed * 1103515245 + 12345) >>> 0;
   S.offers = lv.map((l, i) => makeMission(l, (S.offerSeed + i * 7919) >>> 0));
+  S.offers.push(makeDefense(L, (S.offerSeed + 4 * 7919) >>> 0));   // one HQ defense mission at the player's level
 }
 
 // ===================================================================
@@ -1406,6 +1428,7 @@ const SFX = (() => {
 // ===================================================================
 const VW = 400, VH = 225;
 const TILE_FLOOR = 0, TILE_WALL = 1, TILE_CRATE = 2, TILE_GEN = 3, TILE_BARREL = 4, TILE_DOOR = 5, TILE_ALARM = 6;
+const TILE_HQ = 7, TILE_BARRI = 8, TILE_TURRET = 9;   // HQ defense (defense.js)
 let M = null; // current mission
 
 // ---------------- map generation ----------------
@@ -1464,7 +1487,7 @@ function bfs(tiles, W, H, sx, sy, passable) {
 
 // ---------------- mission setup ----------------
 function startMission(def) {
-  const field = def.kind === 'field', g = field ? genField(def) : genMap(def), r = g.r, L = def.level;
+  const field = def.kind === 'field', dfn = def.kind === 'defense', g = field ? genField(def) : dfn ? genDefense(def) : genMap(def), r = g.r, L = def.level;
   const th = field ? FIELD_THEME : MISSION_THEMES[def.theme];
   const { W, H, tiles } = g;
   const m = {
@@ -1475,7 +1498,7 @@ function startMission(def) {
   };
   const ps = playerStats();
   const isStartRoom = (x, y) => x >= g.start.x - 1 && x <= g.start.x + g.start.w && y >= g.start.y - 1 && y <= g.start.y + g.start.h;
-  const others = g.rooms.filter(o => o !== g.start);
+  const others = dfn ? [] : g.rooms.filter(o => o !== g.start);
   const freeTile = (room, margin) => {
     for (let a = 0; a < 40; a++) {
       const x = room.x + margin + (r() * Math.max(1, room.w - margin * 2) | 0), y = room.y + margin + (r() * Math.max(1, room.h - margin * 2) | 0);
@@ -1504,7 +1527,7 @@ function startMission(def) {
   m.goals.forEach(goal => { if (goal.type === 'destroy') goal.need = Math.min(goal.need, m.gens.length); if (goal.type === 'collect') goal.need = Math.min(goal.need, m.pickups.filter(p => p.type === 'disk').length); });
   // enemies
   const killGoal = m.goals.find(o => o.type === 'kill');
-  const count = 9 + L * 2 + (killGoal ? killGoal.need : 0) + (field ? 4 : 0);
+  const count = dfn ? 0 : 9 + L * 2 + (killGoal ? killGoal.need : 0) + (field ? 4 : 0);   // defense: enemies come in waves
   const pool = m.pool = ['grunt', 'grunt', 'grunt'];
   if (L >= 2) pool.push('runner', 'runner', 'bomber');
   if (L >= 3) pool.push('gunner', 'gunner', 'drone');
@@ -1543,6 +1566,7 @@ function startMission(def) {
   updateVis(m, true);
   m.flow = bfs(tiles, W, H, g.start.cx, g.start.cy, t => t === TILE_FLOOR);
   dogInit(m);   // war dog companion
+  if (dfn) defenseInit(m, g);   // HQ defense: HQ, build pads, waves
   return m;
 }
 function buildBackground(m) {
@@ -1894,6 +1918,7 @@ function bomberBlast(m, e) {
   if (e.blown) return; e.blown = true;
   const b = e.d.bomb, p = m.player;
   explode(m, e.x, e.y, b.rad, b.hurt * e.dmgMul);
+  if (m.dfn) defBlast(m, e.x, e.y, b.rad, b.hurt * e.dmgMul);
   const d = Math.hypot(p.x - e.x, p.y - e.y);
   if (d < b.rad + p.r) hurtPlayer(m, b.dmg * e.dmgMul * (1 - d / (b.rad + p.r) * 0.5), e.x, e.y);
 }
@@ -2013,7 +2038,7 @@ function hurtPlayer(m, dmg, fx, fy) {
 }
 function goalProgress(m, type, n) {
   m.goals.forEach(g => { if (g.type === type && g.got < g.need) g.got = Math.min(g.need, g.got + n); });
-  if (!m.exit.active && m.goals.every(g => g.got >= g.need)) { m.exit.active = true; SFX.play('alert'); UI.toast(m.field ? '모든 목표 달성! 노란 착륙 지점(H)으로 가면 헬기가 옵니다' : '모든 목표 달성! 초록색 출구로 이동하세요'); }
+  if (!m.exit.active && !m.dfn && m.goals.every(g => g.got >= g.need)) { m.exit.active = true; SFX.play('alert'); UI.toast(m.field ? '모든 목표 달성! 노란 착륙 지점(H)으로 가면 헬기가 옵니다' : '모든 목표 달성! 초록색 출구로 이동하세요'); }
 }
 
 // ---------------- update ----------------
@@ -2061,7 +2086,7 @@ function updateMission(m, dt, inp) {
   m.enemies.slice().forEach(e => {     // copy: enemies can die (and leave the list) during this loop
     if (!m.enemies.includes(e)) return;
     const hx = e.x, hy = e.y;
-    updateEnemy(m, e, dt);
+    if (!(m.dfn && defEnemy(m, e, dt))) updateEnemy(m, e, dt);   // defense: enemies go for the HQ
     if (e.holdT > 0) { e.holdT -= dt; e.x = hx; e.y = hy; }   // pinned by the dog: cannot move (can still attack)
     if (e.burnT > 0 && m.enemies.includes(e)) burnTick(m, e, dt);
   });
@@ -2075,6 +2100,7 @@ function updateMission(m, dt, inp) {
   if (m.nades) updateGrenades(m, dt);
   if (m.mines) updateMines(m, dt);
   if (m.booms) updateInteract(m, dt);
+  if (m.dfn) defenseUpdate(m, dt);
   if (m.state !== 'play') { updateParticles(m, dt); return; }   // died this frame
   // pickups
   m.pickups = m.pickups.filter(o => {
@@ -2186,6 +2212,7 @@ function updateBullets(m, dt) {
       const t = tileAt(m, b.x, b.y);
       if (t !== TILE_FLOOR) {
         if (t === TILE_WALL && !b.explode && !b.flame) wallMark(m, b.x - b.vx * sk * dt / steps, b.y - b.vy * sk * dt / steps, b.x, b.y, 'hole');
+        if (b.from === 'e' && m.dfn && (t === TILE_HQ || t === TILE_BARRI)) defHitPx(m, b.x, b.y, b.dmg);
         if (!b.explode && ((b.from === 'p' && (t === TILE_CRATE || t === TILE_GEN || t === TILE_ALARM || t === TILE_BARREL)) || (b.from === 'e' && t === TILE_BARREL))) damageTile(m, b.x, b.y, b.dmg);
         if (b.explode) explode(m, b.x - b.vx * 0.02, b.y - b.vy * 0.02, b.explode, b.dmg);
         else puff(m, b.x - b.vx * 0.01, b.y - b.vy * 0.01, 2, b.flame ? ['#e67e22'] : ['#c8c8d8', '#6b6b85'], 30, 0.15);
@@ -2248,7 +2275,7 @@ function finishMission(m) {
   const dog = dogFinish(m, win);
   const camp = m.def.camp ? campFinish(m, win) : null;
   saveGame(true);
-  UI.showResult({ win, cr, xp, ups, items: kept, soldCr, kills: m.kills, time: m.time, name: m.def.name, level: m.L, dog, mods: ms.kept, camp });
+  UI.showResult({ win, cr, xp, ups, items: kept, soldCr, kills: m.kills, time: m.time, name: m.def.name, level: m.L, dog, mods: ms.kept, camp, hqLost: !!(m.dfn && m.dfn.lost) });
 }
 
 // ---------------- rendering ----------------
@@ -2270,10 +2297,12 @@ function renderMission(ctx, m, t) {
     else if (tt === TILE_DOOR) doorF(ctx, i * FT, j * FT, t);
     else if (tt === TILE_ALARM) alarmF(ctx, i * FT, j * FT, t, m.alarm && m.alarm.on, m.crateHp[k] / INTERACT.alarmHp);
     else if (tt === TILE_GEN) { const g = m.gens.find(o => o.tx === i && o.ty === j); if (g) generatorF(ctx, i * FT, j * FT, t, g.hp / g.maxHp, g.flash > 0); }
+    else if (tt >= TILE_HQ) defTileF(ctx, m, i, j, tt, t);
   }
-  if (!m.field) exitF(ctx, m.exit.tx * FT, m.exit.ty * FT, m.exit.active, t);
+  if (!m.field && !m.dfn) exitF(ctx, m.exit.tx * FT, m.exit.ty * FT, m.exit.active, t);
   ctx.restore();
   if (m.heli) renderFieldGround(ctx, m, t);
+  if (m.dfn) renderDefense(ctx, m, t);
   const shadow = (x, y, rx) => { ctx.fillStyle = 'rgba(0,0,0,0.32)'; ctx.beginPath(); ctx.ellipse(x, y, rx, rx * 0.45, 0, 0, 6.2832); ctx.fill(); };
   m.pickups.forEach(o => {
     if (!m.explored[(o.y >> 4) * m.W + (o.x >> 4)]) return;
@@ -2436,7 +2465,7 @@ function renderMinimap(ctx, m, t) {
   for (let j = 0; j < m.H; j++) for (let i = 0; i < m.W; i++) {
     const k = j * m.W + i; if (!m.explored[k]) continue;
     const tt = m.tiles[k];
-    ctx.fillStyle = tt === TILE_WALL ? (m.field ? (m.deco[k] === W_BLD ? '#8b8478' : '#16331a') : '#59607a') : tt === TILE_CRATE ? '#6e4b2a' : tt === TILE_GEN ? '#ff5544' : tt === TILE_BARREL ? '#d04020' : tt === TILE_DOOR ? '#e0b020' : tt === TILE_ALARM ? ((t * 3 | 0) % 2 && m.alarm && m.alarm.on ? '#ffffff' : '#ff3060') : m.field ? '#46573a' : '#1f2230';
+    ctx.fillStyle = tt === TILE_WALL ? (m.field ? (m.deco[k] === W_BLD ? '#8b8478' : '#16331a') : '#59607a') : tt === TILE_CRATE ? '#6e4b2a' : tt === TILE_GEN ? '#ff5544' : tt === TILE_BARREL ? '#d04020' : tt === TILE_DOOR ? '#e0b020' : tt === TILE_HQ ? '#3fb8ff' : tt === TILE_BARRI ? '#a08050' : tt === TILE_TURRET ? '#6fdc6f' : tt === TILE_ALARM ? ((t * 3 | 0) % 2 && m.alarm && m.alarm.on ? '#ffffff' : '#ff3060') : m.field ? '#46573a' : '#1f2230';
     ctx.fillRect(ox + i * s, oy + j * s, s, s);
   }
   m.gens.forEach(g => { ctx.fillStyle = '#ff5544'; ctx.fillRect(ox + g.tx * s, oy + g.ty * s, s, s); });
@@ -3177,6 +3206,346 @@ function renderAtmos(ctx, m, t) {
     ctx.fillStyle = 'rgba(210,214,220,0.10)';
     for (let i = 0; i < 6; i++) { const x = ((i * 90 + t * 6 - p.x) % (VW + 160) + VW + 160) % (VW + 160) - 80, y = (i * 47) % VH; ctx.beginPath(); ctx.ellipse(x, y, 70, 22, 0, 0, 6.2832); ctx.fill(); }
   }
+}
+
+// ===================================================================
+// defense.js - HQ defense mission (def.kind 'defense', v4.6): a square with the HQ (2x2 comms terminal) in the middle,
+//              four corridors with enemy bays at the ends. Prep time, then waves; enemies go for the HQ (and for the
+//              player when the player is close). Build pads: barricades at the corridor mouths, turrets at the inner corners,
+//              paid with credits. HQ destroyed = mission failed, every wave held = success.
+// tiles TILE_HQ / TILE_BARRI / TILE_TURRET are defined in mission.js; numbers live in DEFENSE (data.js)
+// state: m.dfn = { phase 'prep' | 'wave' | 'gap', t, wave, waves, queue, hq: { hp, maxHp, x, y }, pads, turrets, flow (to the HQ) }
+// ===================================================================
+
+function makeDefense(level, seed) {
+  const r = rnd32(seed * 3 + 11), D = DEFENSE;
+  const waves = Math.min(D.maxWaves, D.waves + Math.floor(level / D.wavePerLvl));
+  return {
+    kind: 'defense', seed, level, theme: r() * MISSION_THEMES.length | 0, name: DEFENSE_NAMES[r() * DEFENSE_NAMES.length | 0],
+    goals: [{ type: 'defend', need: waves, got: 0 }],
+    rewardCr: Math.round((250 + level * 160) * D.rewardMul), rewardXp: Math.round((70 + level * 45) * D.rewardMul),
+  };
+}
+
+// ---------------- map ----------------
+// 40 x 30: square x 13..26 / y 9..20, HQ tiles (19..20, 14..15), corridors 2 wide to bays at the four edges
+function genDefense(def) {
+  const r = rnd32(def.seed * 13 + 5), W = 40, H = 30, tiles = new Uint8Array(W * H).fill(TILE_WALL);
+  const rect = (x, y, w, h, v) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) if (i > 0 && j > 0 && i < W - 1 && j < H - 1) tiles[j * W + i] = v === undefined ? TILE_FLOOR : v; };
+  rect(13, 9, 14, 12);                                    // the square
+  rect(19, 3, 2, 6); rect(17, 1, 6, 3);                   // north corridor + bay
+  rect(19, 21, 2, 6); rect(17, 26, 6, 3);                 // south
+  rect(4, 14, 9, 2); rect(1, 12, 4, 6);                   // west
+  rect(27, 14, 9, 2); rect(35, 12, 4, 6);                 // east
+  for (const [i, j] of [[16, 12], [23, 12], [16, 17], [23, 17]]) tiles[j * W + i] = TILE_WALL;   // pillars: cover
+  rect(19, 14, 2, 2, TILE_HQ);
+  const start = { x: 13, y: 9, w: 14, h: 12, cx: 20, cy: 18 };
+  return {
+    W, H, tiles, rooms: [start], start, exitRoom: start, r,
+    dfn: {
+      bays: [[20, 2], [20, 27], [2.5, 15], [37.5, 15]].map(([i, j]) => ({ x: i * T, y: j * T })),
+      barri: [[[19, 8], [20, 8]], [[19, 21], [20, 21]], [[12, 14], [12, 15]], [[27, 14], [27, 15]]],
+      turret: [[14, 10], [25, 10], [14, 19], [25, 19]],
+    },
+  };
+}
+
+// ---------------- setup ----------------
+function defenseInit(m, g) {
+  const D = DEFENSE, hp = Math.round(D.hqHp * (1 + D.hqLvl * (m.L - 1)));
+  const pad = (kind, tiles) => ({ kind, tiles, built: false, x: tiles.reduce((a, t) => a + t[0], 0) / tiles.length * T + 8, y: tiles.reduce((a, t) => a + t[1], 0) / tiles.length * T + 8 });
+  m.dfn = {
+    phase: 'prep', t: D.prep, wave: 0, waves: m.goals[0].need, queue: [], spawnT: 0, bi: 0, flowT: 0, flow: null,
+    bays: g.dfn.bays, hq: { hp, maxHp: hp, x: 20 * T, y: 15 * T, flash: 0 }, turrets: [], warnT: -99, lost: false,
+    pads: g.dfn.barri.map(t => pad('barri', t)).concat(g.dfn.turret.map(t => pad('turret', [t]))),
+  };
+  defFlow(m);
+  UI.radio([['관제', `본부 방어 작전. ${D.prep}초 뒤 사방에서 공격이 시작된다. 모두 ${m.dfn.waves}차례.`],
+            ['관제', '바닥의 노란 패드에 서서 [설치]를 누르면 포탑이나 바리케이드를 세울 수 있다. 본부를 지켜라.']]);
+}
+
+// distance from the HQ to every tile (floor or barricade), so enemies walk up to the barricades and break them
+function defFlow(m) {
+  const { W, H, tiles } = m, N = W * H, dist = new Int16Array(N).fill(-1), q = new Int32Array(N);
+  let qh = 0, qt = 0;
+  for (let k = 0; k < N; k++) if (tiles[k] === TILE_HQ) { dist[k] = 0; q[qt++] = k; }
+  while (qh < qt) {
+    const c = q[qh++], cx = c % W;
+    for (let s = 0; s < 4; s++) {
+      if ((s === 0 && cx === 0) || (s === 1 && cx === W - 1)) continue;
+      const n = s === 0 ? c - 1 : s === 1 ? c + 1 : s === 2 ? c - W : c + W;
+      if (n < 0 || n >= N || dist[n] >= 0) continue;
+      const t = tiles[n]; if (t !== TILE_FLOOR && t !== TILE_BARRI) continue;
+      dist[n] = dist[c] + 1; q[qt++] = n;
+    }
+  }
+  m.dfn.flow = dist;
+}
+
+// ---------------- update ----------------
+function defenseUpdate(m, dt) {
+  const f = m.dfn, D = DEFENSE; if (!f || m.state !== 'play') return;
+  f.hq.flash -= dt;
+  f.flowT -= dt; if (f.flowT <= 0) { f.flowT = 0.5; defFlow(m); }
+  if (f.phase !== 'wave') { f.t -= dt; if (f.t <= 0) defStartWave(m); }
+  else {
+    f.spawnT -= dt;
+    if (f.queue.length && f.spawnT <= 0) {
+      f.spawnT = D.spawnGap;
+      const b = f.bays[f.bi++ % f.bays.length];
+      spawnEnemy(m, f.queue.shift(), b.x + (Math.random() - 0.5) * 24, b.y + (Math.random() - 0.5) * 16, true);
+      const e = m.enemies[m.enemies.length - 1]; e.dfn = true; unstick(m, e);
+    }
+    if (!f.queue.length && !m.enemies.length) {   // wave held
+      goalProgress(m, 'defend', 1);
+      if (f.wave >= f.waves) { m.state = 'win'; m.endT = 1.4; SFX.play('exit'); UI.toast('<b style="color:#4fe08a">본부 방어 성공!</b> 모든 공격을 막아 냈습니다', 3000); return; }
+      f.phase = 'gap'; f.t = D.gap; SFX.play('levelup');
+      UI.toast(`<b style="color:#4fe08a">${f.wave}차 공격을 막았습니다</b> — ${D.gap}초 뒤 다음 공격. 포탑·바리케이드를 보강하세요`, 3500);
+    }
+  }
+  // turrets: nearest enemy in range and in sight
+  const TU = D.turret, dmg = TU.dmg * (1 + TU.lvl * (m.L - 1));
+  f.turrets.forEach(tu => {
+    tu.cd -= dt; tu.fl -= dt;
+    let best = null, bd = TU.range;
+    m.enemies.forEach(e => { const d = Math.hypot(e.x - tu.x, e.y - tu.y); if (d < bd && losClear(m, tu.x, tu.y, e.x, e.y)) { bd = d; best = e; } });
+    if (!best) return;
+    const a = Math.atan2(best.y - tu.y, best.x - tu.x); tu.ang = a;
+    if (tu.cd > 0) return;
+    tu.cd = 1 / TU.rate; tu.fl = 0.06;
+    const s = a + (Math.random() - 0.5) * TU.spread;
+    m.bullets.push({ x: tu.x + Math.cos(a) * 10, y: tu.y + Math.sin(a) * 10, vx: Math.cos(s) * TU.speed, vy: Math.sin(s) * TU.speed, dmg, life: TU.range / TU.speed * 1.15, from: 'p', turret: true });
+    SFX.play('smg', 70, tu.x, tu.y);
+  });
+}
+function defStartWave(m) {
+  const f = m.dfn, D = DEFENSE, pool = m.pool || ['grunt'];
+  f.wave++; f.phase = 'wave'; f.spawnT = 0; f.bi = Math.random() * 4 | 0;
+  const n = Math.round(D.base + D.lvlN * m.L + D.perWave * (f.wave - 1));
+  f.queue = []; for (let i = 0; i < n; i++) f.queue.push(pool[Math.random() * pool.length | 0]);
+  if (m.L >= D.bruteLvl && f.wave === f.waves) f.queue.push('brute');
+  SFX.play('alert');
+  UI.toast(`<b style="color:#ff8a5a">⚠ ${f.wave}차 공격!</b> (${f.wave}/${f.waves}) 적 ${f.queue.length}명`, 3000);
+}
+
+// enemies in a defense mission go for the HQ unless the player is right there (and reachable).
+// returns true when it moved the enemy itself; false = the normal enemy AI (updateEnemy) takes over this frame
+function defEnemy(m, e, dt) {
+  const f = m.dfn, p = m.player, d = e.d;
+  if (!f || d.boss || e.fuseT !== undefined || e.stunT > 0) return false;
+  const pd = Math.hypot(p.x - e.x, p.y - e.y), k = (e.y >> 4) * m.W + (e.x >> 4);
+  if (pd < DEFENSE.aggro && (d.fly || (m.flow && m.flow[k] >= 0)) && losClear(m, e.x, e.y, p.x, p.y)) return false;
+  if (!d.fly) unstick(m, e);
+  e.flash -= dt; e.atkT -= dt; e.wob += dt; e.shootT -= dt;
+  if (e.state === 'sleep') e.state = 'chase';
+  const hq = f.hq, hx = hq.x - e.x, hy = hq.y - e.y, hd = Math.hypot(hx, hy) || 1;
+  const edge = Math.hypot(Math.max(0, Math.abs(hx) - T), Math.max(0, Math.abs(hy) - T));   // HQ = 2x2 tiles
+  const rg = d.ranged || d.gun || (d.snipe && { dmg: d.snipe.dmg, rate: 1 / d.snipe.cd, speed: d.snipe.speed });
+  // flying drones: straight over the walls, circle the HQ and shoot it
+  if (d.fly) {
+    const orbit = (d.gun && d.gun.orbit) || 70, sp = e.speed * dt;
+    e.orb = e.orb || (Math.random() < 0.5 ? 1 : -1);
+    const rad = hd > orbit + 10 ? 1 : hd < orbit - 12 ? -0.6 : 0, tx = hx / hd * rad - hy / hd * e.orb * 0.7, ty = hy / hd * rad + hx / hd * e.orb * 0.7, l = Math.hypot(tx, ty) || 1;
+    e.x += tx / l * sp; e.y += ty / l * sp; e.ang = Math.atan2(hy, hx);
+    if (rg && hd < orbit + 30 && e.shootT <= 0) defShoot(m, e, rg);
+    return true;
+  }
+  // ranged: stop at a distance and shoot at the HQ
+  if (rg && hd < DEFENSE.shootRange && losClear(m, e.x, e.y, hq.x, hq.y)) {
+    e.ang = Math.atan2(hy, hx);
+    if (e.shootT <= 0) defShoot(m, e, rg);
+    return true;
+  }
+  // next step on the way to the HQ
+  const i = e.x >> 4, j = e.y >> 4, W = m.W, fl = f.flow; let best = fl[j * W + i], bi = i, bj = j;
+  [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { const v = fl[(j + b) * W + i + a]; if (v >= 0 && (best < 0 || v < best)) { best = v; bi = i + a; bj = j + b; } });
+  const nt = m.tiles[bj * W + bi], nx = bi * T + 8, ny = bj * T + 8, nd = Math.hypot(nx - e.x, ny - e.y);
+  const near = edge < e.r + 4, atBarri = nt === TILE_BARRI && nd < 8 + e.r + 4;
+  if (d.bomb && (near || atBarri)) { e.fuseT = d.bomb.fuse; SFX.play('beep', 0, e.x, e.y); return true; }
+  if (near || atBarri) {   // hit the HQ / the barricade in the way
+    e.ang = near ? Math.atan2(hy, hx) : Math.atan2(ny - e.y, nx - e.x);
+    if (e.atkT <= 0) {
+      e.atkT = d.heavy || d.scale ? 1.2 : 0.8;
+      const dmg = (d.melee || (rg ? rg.dmg : 4)) * e.dmgMul;
+      if (near) defHit(m, (hq.x >> 4) - (hx > 0 ? 1 : 0), (hq.y >> 4) - (hy > 0 ? 1 : 0), dmg); else defHit(m, bi, bj, dmg);
+    }
+    return true;
+  }
+  let tx, ty;
+  if (best >= 0 && (bi !== i || bj !== j)) { tx = (nx - e.x) / (nd || 1); ty = (ny - e.y) / (nd || 1); } else { tx = hx / hd; ty = hy / hd; }
+  const sp = e.speed * dt * (d.ranged ? 1 : fpBal(m, 'meleeSpeed'));
+  moveCircle(m, e, tx * sp, ty * sp); e.ang = Math.atan2(ty, tx);
+  if (d.melee && pd < e.r + p.r + 2 && e.atkT <= 0) { e.atkT = 0.8; hurtPlayer(m, d.melee * e.dmgMul, e.x, e.y); }   // bumping into the player on the way
+  return true;
+}
+function defShoot(m, e, rg) {
+  const hq = m.dfn.hq, a = Math.atan2(hq.y - e.y, hq.x - e.x) + (Math.random() - 0.5) * 0.15;
+  e.shootT = 1 / rg.rate * (0.8 + Math.random() * 0.5);
+  m.bullets.push({ x: e.x + Math.cos(a) * 8, y: e.y + Math.sin(a) * 8, vx: Math.cos(a) * rg.speed, vy: Math.sin(a) * rg.speed, dmg: rg.dmg * e.dmgMul, life: 2, from: 'e' });
+  SFX.play('enemyShot', 80, e.x, e.y);
+}
+
+// damage to the HQ or a barricade at tile (i, j) (turrets cannot be destroyed)
+function defHit(m, i, j, dmg) {
+  const f = m.dfn; if (!f || m.state !== 'play') return;
+  const k = j * m.W + i, t = m.tiles[k];
+  if (t === TILE_HQ) {
+    f.hq.hp -= dmg; f.hq.flash = 0.12;
+    addFloat(m, f.hq.x + (Math.random() - 0.5) * 14, f.hq.y - 14, Math.round(dmg), '#ff9a5a');
+    if (m.time - f.warnT > 8 && f.hq.hp > 0) { f.warnT = m.time; SFX.play('alert'); UI.toast('<b style="color:#ff5050">⚠ 본부가 공격받고 있습니다!</b>', 2200); }
+    if (f.hq.hp <= 0) {
+      f.hq.hp = 0; f.lost = true; m.state = 'lost'; m.endT = 2;
+      blastFx(m, f.hq.x, f.hq.y, 40); SFX.play('boom'); UI.toast('<b style="color:#ff5050">본부가 파괴되었습니다</b>', 3000);
+    }
+  } else if (t === TILE_BARRI) {
+    m.crateHp[k] -= dmg;
+    if (m.crateHp[k] <= 0) { m.tiles[k] = TILE_FLOOR; puff(m, i * T + 8, j * T + 8, 12, ['#8a7a52', '#5a4e36', '#9aa0ac'], 50, 0.5); SFX.play('hit', 0, i * T + 8, j * T + 8); f.flowT = 0; m.flowT = 0; }
+  }
+}
+function defHitPx(m, x, y, dmg) { defHit(m, x >> 4, y >> 4, dmg); }
+// a bomber blowing up: HQ (once) and barricades in the blast
+function defBlast(m, x, y, rad, dmg) {
+  if (!m.dfn) return;
+  let hq = false;
+  for (let j = (y - rad) >> 4; j <= (y + rad) >> 4; j++) for (let i = (x - rad) >> 4; i <= (x + rad) >> 4; i++) {
+    if (i < 0 || j < 0 || i >= m.W || j >= m.H || Math.hypot(i * T + 8 - x, j * T + 8 - y) > rad + 8) continue;
+    const t = m.tiles[j * m.W + i];
+    if (t === TILE_HQ) { if (!hq) { hq = true; defHit(m, i, j, dmg); } } else if (t === TILE_BARRI) defHit(m, i, j, dmg);
+  }
+}
+
+// ---------------- building ----------------
+function defPadBuilt(m, pd) { return pd.tiles.every(([i, j]) => { const t = m.tiles[j * m.W + i]; return t === TILE_BARRI || t === TILE_TURRET; }); }
+function defCost(pd) { return pd.kind === 'turret' ? DEFENSE.turretCost : DEFENSE.barriCost; }
+// the pad next to the player that can be built (or a broken barricade rebuilt)
+function defNearPad(m) {
+  const f = m.dfn, p = m.player; if (!f || m.state !== 'play') return null;
+  let best = null, bd = DEFENSE.padReach;
+  f.pads.forEach(pd => { if (defPadBuilt(m, pd)) return; const d = Math.hypot(pd.x - p.x, pd.y - p.y); if (d < bd) { bd = d; best = pd; } });
+  return best;
+}
+function defBuild(m) {
+  const pd = defNearPad(m); if (!pd) return false;
+  const f = m.dfn, c = defCost(pd);
+  if (S.credits < c) { UI.toast(`크레딧이 부족합니다 (◈${fmt(c)} 필요, 보유 ◈${fmt(S.credits)})`); SFX.play('click'); return false; }
+  const bodies = [m.player, m.dog && !m.dog.hidden ? m.dog : null].concat(m.enemies.filter(e => !e.d.fly)).filter(Boolean);
+  if (pd.tiles.some(([i, j]) => bodies.some(o => Math.abs(o.x - (i * T + 8)) < 8 + o.r && Math.abs(o.y - (j * T + 8)) < 8 + o.r))) { UI.toast('패드 위에서 한 걸음 비켜서야 세울 수 있습니다'); return false; }
+  S.credits -= c;
+  const bhp = DEFENSE.barriHp * (1 + DEFENSE.barriLvl * (m.L - 1));
+  pd.tiles.forEach(([i, j]) => { const k = j * m.W + i; m.tiles[k] = pd.kind === 'turret' ? TILE_TURRET : TILE_BARRI; if (pd.kind === 'barri') m.crateHp[k] = bhp; });
+  if (pd.kind === 'turret' && !pd.built) { pd.built = true; f.turrets.push({ x: pd.x, y: pd.y, ang: Math.atan2(pd.y - f.hq.y, pd.x - f.hq.x), cd: 0.3, fl: 0 }); }
+  f.flowT = 0; m.flowT = 0;
+  puff(m, pd.x, pd.y, 10, ['#c8ccd8', '#8a7a52'], 40, 0.4); SFX.play('buy');
+  UI.toast(`${pd.kind === 'turret' ? '자동 포탑' : '바리케이드'} 설치 (◈${fmt(c)})`);
+  saveGame();
+  return true;
+}
+
+// ---------------- HUD ----------------
+function defHud(m) {
+  const f = m.dfn;
+  if (f.phase === 'wave') return ` &nbsp; <span style="color:#ff8a5a;font-weight:700">⚠ ${f.wave}차 공격 · 남은 적 ${f.queue.length + m.enemies.length}</span>`;
+  return ` &nbsp; <span style="color:#8ab8ff">${f.wave ? '다음' : '첫'} 공격까지 ${Math.ceil(Math.max(0, f.t))}초</span>`;
+}
+function defBuildLabel(m) {
+  const pd = defNearPad(m); if (!pd) return '';
+  const broken = pd.kind === 'barri' && pd.tiles.some(([i, j]) => m.tiles[j * m.W + i] === TILE_BARRI);
+  return `${pd.kind === 'turret' ? '포탑' : broken ? '바리케이드 수리' : '바리케이드'} 설치 ◈${fmt(defCost(pd))}`;
+}
+
+// ---------------- drawing: top-down (fine pixels, inside the tile loop) ----------------
+function defTileF(ctx, m, i, j, tt, t) {
+  const x = i * FT, y = j * FT, k = j * m.W + i;
+  if (tt === TILE_HQ) {
+    if (m.tiles[k - 1] === TILE_HQ || m.tiles[k - m.W] === TILE_HQ) return;   // drawn once from the top-left tile
+    hqF(ctx, x, y, t, m.dfn ? m.dfn.hq.hp / m.dfn.hq.maxHp : 1, m.dfn && m.dfn.hq.flash > 0);
+  } else if (tt === TILE_BARRI) barriF(ctx, x, y, m.crateHp[k] / (DEFENSE.barriHp * (1 + DEFENSE.barriLvl * (m.L - 1))));
+  else if (tt === TILE_TURRET) turretBaseF(ctx, x, y);
+}
+function hqF(ctx, x, y, t, frac, flash) {   // 2x2 tiles (64 fine px)
+  px1(ctx, x + 1, y + 2, 62, 61, '#0b0b12');
+  px1(ctx, x + 2, y + 3, 60, 59, flash ? '#ffffff' : '#3a4a66'); px1(ctx, x + 2, y + 3, 60, 4, '#6c84b0'); px1(ctx, x + 2, y + 56, 60, 6, '#26324a');
+  for (const [a, b] of [[4, 9], [54, 9], [4, 49], [54, 49]]) { px1(ctx, x + a, y + b, 6, 6, '#e0b020'); px1(ctx, x + a + 1, y + b + 1, 2, 2, '#1b1c22'); }
+  px1(ctx, x + 12, y + 12, 40, 30, '#15171f'); px1(ctx, x + 14, y + 14, 36, 26, '#0c2a3a');
+  const lv = Math.max(0, frac);
+  for (let k = 0; k < 5; k++) px1(ctx, x + 17, y + 17 + k * 4, Math.round(30 * (0.4 + 0.6 * ((k * 37 + (t * 3 | 0) * 11) % 10) / 10)), 2, lv > 0.35 ? '#3fb8ff' : '#ff6040');
+  const blink = (t * 2 | 0) % 2;
+  px1(ctx, x + 28, y + 44, 8, 8, '#1b1c22'); px1(ctx, x + 30, y + 46, 4, 4, blink ? (lv > 0.35 ? '#4fe08a' : '#ff3030') : '#2a3a2a');
+  // antenna dish
+  px1(ctx, x + 40, y + 44, 14, 10, '#55596b'); px1(ctx, x + 42, y + 46, 10, 6, '#8d93a8'); px1(ctx, x + 46, y + 40, 2, 6, '#c8ccd8');
+  // health strip
+  px1(ctx, x + 6, y + 58, 52, 3, '#000'); px1(ctx, x + 6, y + 58, Math.round(52 * lv), 3, lv > 0.35 ? '#4fe08a' : '#ff5040');
+}
+function barriF(ctx, x, y, frac) {
+  px1(ctx, x + 1, y + 6, 30, 22, '#0b0b12');
+  const dk = frac < 0.4;
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+    const bx = x + 2 + c * 10 - (r % 2) * 3, by = y + 7 + r * 7;
+    if (bx < x + 1) continue;
+    px1(ctx, bx, by, 9, 6, dk ? '#6a5e40' : '#8a7a52'); px1(ctx, bx, by, 9, 1, dk ? '#8a7e5a' : '#b0a070'); px1(ctx, bx, by + 5, 9, 1, '#4a4030');
+  }
+  px1(ctx, x + 12, y + 4, 8, 24, '#55596b'); px1(ctx, x + 12, y + 4, 8, 2, '#8d93a8'); px1(ctx, x + 15, y + 8, 2, 16, '#33374a');
+  if (frac < 0.6) { px1(ctx, x + 6, y + 12, 5, 1, '#1b1c22'); px1(ctx, x + 22, y + 20, 6, 1, '#1b1c22'); }
+}
+function turretBaseF(ctx, x, y) {
+  px1(ctx, x + 3, y + 3, 26, 26, '#0b0b12'); px1(ctx, x + 4, y + 4, 24, 24, '#4a4f63'); px1(ctx, x + 4, y + 4, 24, 2, '#7d849c');
+  for (const [a, b] of [[4, 4], [24, 4], [4, 24], [24, 24]]) px1(ctx, x + a, y + b, 4, 4, '#e0b020');
+}
+// world units: build pads, turret heads (turn toward the target)
+function renderDefense(ctx, m, t) {
+  const f = m.dfn, p = m.player;
+  f.pads.forEach(pd => {
+    if (defPadBuilt(m, pd)) return;
+    const near = Math.hypot(pd.x - p.x, pd.y - p.y) < DEFENSE.padReach, a = near ? 1 : 0.7 + 0.2 * Math.sin(t * 3);
+    pd.tiles.forEach(([i, j]) => {
+      if (m.tiles[j * m.W + i] !== TILE_FLOOR) return;
+      ctx.strokeStyle = `rgba(255,190,40,${a})`; ctx.lineWidth = 1.1; ctx.setLineDash([2.5, 1.5]); ctx.strokeRect(i * T + 1.5, j * T + 1.5, T - 3, T - 3); ctx.setLineDash([]);
+      ctx.fillStyle = `rgba(255,190,40,${a * 0.35})`; ctx.fillRect(i * T + 2, j * T + 2, T - 4, T - 4);
+    });
+    ctx.fillStyle = `rgba(120,80,0,${a})`; ctx.font = 'bold 5px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(pd.kind === 'turret' ? '포탑' : '바리케이드', pd.x, pd.y + 1.8); ctx.textAlign = 'left';
+  });
+  f.turrets.forEach(tu => {
+    ctx.save(); ctx.translate(tu.x, tu.y); ctx.rotate(tu.ang);
+    ctx.fillStyle = '#0b0b12'; ctx.fillRect(-1.5, -1.6, 11, 3.2);
+    ctx.fillStyle = '#9aa0ac'; ctx.fillRect(-1, -1, 10, 2);
+    ctx.fillStyle = '#0b0b12'; ctx.beginPath(); ctx.arc(0, 0, 4.6, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#6a7088'; ctx.beginPath(); ctx.arc(0, 0, 3.8, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#4fe08a'; ctx.fillRect(-1, -1, 2, 2);
+    if (tu.fl > 0) { ctx.fillStyle = '#ffe680'; ctx.beginPath(); ctx.arc(11, 0, 2.2, 0, 6.2832); ctx.fill(); }
+    ctx.restore();
+  });
+}
+
+// ---------------- first person: turret heads, HQ light, pad markers ----------------
+function defSprites3d(m, t) {
+  const f = m.dfn, hc = defTurretHead();
+  f.turrets.forEach(tu => {
+    f3Sprite(hc, tu.x, 6, tu.y, 1);
+    if (tu.fl > 0) f3Glow(tu.x + Math.cos(tu.ang) * 7, 9, tu.y + Math.sin(tu.ang) * 7, 5, 1, 0.9, 0.5, 1);
+  });
+  const lv = f.hq.hp / f.hq.maxHp, on = (t * 2 | 0) % 2;
+  f3Glow(f.hq.x, 22, f.hq.y, on ? 9 : 6, lv > 0.35 ? 0.3 : 1, lv > 0.35 ? 0.75 : 0.25, lv > 0.35 ? 1 : 0.2, 0.9);
+  if (f.hq.flash > 0) f3Glow(f.hq.x, 12, f.hq.y, 26, 1, 0.5, 0.3, 0.6);
+}
+function defTurretHead() {
+  if (F3.turretC) return F3.turretC;
+  const a = f3Art(28, 20);
+  a.R(3, 9, 22, 10, '#4a4f63'); a.E(14, 9, 9, 7, '#6a7088'); a.B(11, 3, 6, 3, '#55596b');
+  a.E(14, 10, 3.5, 3.5, '#15161c'); a.B(13, 9, 2, 2, '#0b0b12'); a.B(5, 12, 2, 2, '#4fe08a'); a.B(21, 12, 2, 2, '#e0b020');
+  const c = f3Outline(a.b); c.ppu = 4; return F3.turretC = c;
+}
+function defOverlay3d(ctx, m, t) {
+  const f = m.dfn, p = m.player;
+  f.pads.forEach(pd => {
+    if (defPadBuilt(m, pd)) return;
+    const d = Math.hypot(pd.x - p.x, pd.y - p.y); if (d > 170 || !losClear(m, p.x, p.y, pd.x, pd.y)) return;
+    const q = f3Project(pd.x, 0.5, pd.y); if (!q) return;
+    const near = d < DEFENSE.padReach, a = near ? 1 : 0.55 + 0.2 * Math.sin(t * 3), s = Math.max(2.5, 7 - d / 30);
+    ctx.strokeStyle = `rgba(255,211,74,${a})`; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(q.x, q.y - s); ctx.lineTo(q.x + s * 1.6, q.y); ctx.lineTo(q.x, q.y + s); ctx.lineTo(q.x - s * 1.6, q.y); ctx.closePath(); ctx.stroke();
+    ctx.fillStyle = `rgba(255,230,150,${a})`; ctx.font = '6px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(`${pd.kind === 'turret' ? '포탑' : '바리케이드'} ◈${fmt(defCost(pd))}`, q.x, q.y - s - 2); ctx.textAlign = 'left';
+  });
 }
 
 // ===================================================================
@@ -4132,11 +4501,11 @@ const UI = {
     let top = `<div class="ctabs"><button class="${tab === 'camp' ? 'go' : ''}" data-a="ctab" data-t="camp">작전 지도 (메인 스토리)</button><button class="${tab === 'free' ? 'go' : ''}" data-a="ctab" data-t="free">자유 출격</button></div>`;
     if (tab === 'camp') return ['출격 — 작전 지도', top + this.p_camp()];
     refreshOffers();
-    let h = top + '<div class="s" style="margin-bottom:8px">목표를 모두 달성한 뒤 초록색 출구로 나가면 성공입니다. 지상 작전은 헬기로 강하하고, 착륙 지점(H)에서 헬기를 불러 탑승하면 성공입니다. 쓰러지면 획득한 크레딧·경험치의 절반만 남고 장비는 잃습니다.</div>';
+    let h = top + '<div class="s" style="margin-bottom:8px">목표를 모두 달성한 뒤 초록색 출구로 나가면 성공입니다. 지상 작전은 헬기로 강하하고, 착륙 지점(H)에서 헬기를 불러 탑승하면 성공입니다. 본부 방어는 몰려오는 공격을 모두 막으면 성공, 본부가 부서지면 실패입니다. 쓰러지면 획득한 크레딧·경험치의 절반만 남고 장비는 잃습니다.</div>';
     S.offers.forEach((o, i) => {
       const diff = o.level - S.lvl, col = diff >= 2 ? 'var(--bad)' : diff >= 0 ? 'var(--acc)' : 'var(--good)';
       h += `<div class="row"><div class="grow"><div class="t">${o.name} <span style="color:${col}">권장 Lv ${o.level}</span></div>
-        <div class="s">${o.kind === 'field' ? '<b style="color:#9fd36a">지상 작전</b> (헬기 강하·탈출)' : MISSION_THEMES[o.theme].name}${o.night ? ' · <b style="color:#8ab8ff">야간</b>' : ''}${o.weather === 'rain' ? ' · <b style="color:#9fc4ff">비</b>' : o.weather === 'fog' ? ' · <b style="color:#c8ccd2">안개</b>' : ''} · ${o.goals.map(g => OBJ_TYPES[g.type].text(g.need)).join(' + ')}</div>
+        <div class="s">${o.kind === 'defense' ? '<b style="color:#ff9a5a">본부 방어</b> (포탑·바리케이드 설치)' : o.kind === 'field' ? '<b style="color:#9fd36a">지상 작전</b> (헬기 강하·탈출)' : MISSION_THEMES[o.theme].name}${o.night ? ' · <b style="color:#8ab8ff">야간</b>' : ''}${o.weather === 'rain' ? ' · <b style="color:#9fc4ff">비</b>' : o.weather === 'fog' ? ' · <b style="color:#c8ccd2">안개</b>' : ''} · ${o.goals.map(g => OBJ_TYPES[g.type].text(g.need)).join(' + ')}</div>
         <div class="s">보상 ◈${fmt(o.rewardCr)} · 경험치 ${fmt(o.rewardXp)} · 장비 상자</div></div><button class="go" data-a="mgo" data-i="${i}">출격</button></div>`;
     });
     h += `<div class="s">출격 무기: ${S.loadout.filter(Boolean).map(k => WEAPONS[k].name + ' +' + S.weapons[k].lvl).join(', ')} · 최대 체력 ${playerStats().maxHp} · 소모품 ${SUPPLY_ORDER.map(k => SUPPLIES[k].name + ' ' + supCount(k)).join(' · ')}</div>
@@ -4226,6 +4595,7 @@ const UI = {
       <div class="stat"><span>임무</span><b>${r.name} (Lv ${r.level})</b></div><div class="stat"><span>처치</span><b>${r.kills}</b></div><div class="stat"><span>소요 시간</span><b>${Math.floor(r.time / 60)}분 ${Math.floor(r.time % 60)}초</b></div>
       <div class="stat"><span>획득 크레딧</span><b style="color:var(--acc)">◈${fmt(r.cr)}</b></div><div class="stat"><span>획득 경험치</span><b style="color:var(--blue)">${fmt(r.xp)}</b></div>`;
     if (r.ups) h += `<div class="big2 win" style="font-size:20px">레벨 업! Lv ${S.lvl} <span class="s">(능력치 포인트 +${r.ups * 3})</span></div>`;
+    if (r.hqLost) h += '<div class="s" style="margin-top:8px;color:#ff7060">본부가 파괴되었습니다.</div>';
     if (!r.win) h += '<div class="s" style="margin-top:8px">실패하여 크레딧·경험치의 절반만 받았고, 임무 중 주운 장비는 잃었습니다.</div>';
     if (r.camp) {
       const c = r.camp;
@@ -4272,7 +4642,7 @@ const UI = {
     $('uHpT').textContent = `${Math.ceil(p.hp)} / ${p.ps.maxHp}`;
     $('uCr').textContent = fmt(m.gained.cr);
     const goals = m.goals.map(g => `<span class="${g.got >= g.need ? 'ok' : ''}">◆ ${OBJ_TYPES[g.type].name} ${g.got}/${g.need}</span>`).join(' &nbsp; ');
-    const gh = goals + (m.field ? fieldHud(m) : m.exit.active ? ' &nbsp; <span class="exit">▶ 출구로!</span>' : '')
+    const gh = goals + (m.field ? fieldHud(m) : m.dfn ? defHud(m) : m.exit.active ? ' &nbsp; <span class="exit">▶ 출구로!</span>' : '')
       + (m.alarm && m.alarm.on && !m.alarm.off ? ' &nbsp; <span style="color:#ff5050;font-weight:700">⚠ 경보 — 장치를 끄세요</span>' : '')
       + (m.hasKey && m.vault && !m.vault.open ? ' &nbsp; <span style="color:#ffd34a">▣ 보안 카드</span>' : '');
     if ($('uGoals')._h !== gh) { $('uGoals').innerHTML = gh; $('uGoals')._h = gh; }
@@ -4282,7 +4652,15 @@ const UI = {
       el._g = key; el.style.display = !n && k !== 'grenade' ? 'none' : ''; el.lastElementChild.textContent = '×' + n; el.classList.toggle('empty', !n);
     });
     const b = m.boss, bb = $('bossBar'), showB = b && b.announced && m.enemies.includes(b);
-    if (bb._on !== !!showB) { bb._on = !!showB; bb.classList.toggle('hidden', !showB); if (showB) $('bossName').textContent = `${b.d.name}${b.phase > 1 ? ' · ' + b.phase + '단계' : ''}`; }
+    const bt = $('bBuild'), bl = m.dfn ? defBuildLabel(m) : '';   // defense: [build] button next to a pad
+    if (bt._l !== bl) { bt._l = bl; bt.style.display = bl ? 'block' : 'none'; bt.textContent = bl + (bl && !F3.touch ? ' (B)' : ''); }
+    if (bl) bt.classList.toggle('poor', S.credits < defCost(defNearPad(m)));
+    if (m.dfn) {   // the boss bar shows the HQ health
+      const h = m.dfn.hq, nm = `본부 ${Math.ceil(h.hp)} / ${h.maxHp}`;
+      if (bb._on !== 'dfn') { bb._on = 'dfn'; bb.classList.remove('hidden'); }
+      if ($('bossName').textContent !== nm) $('bossName').textContent = nm;
+      $('bossHp').style.width = Math.max(0, h.hp / h.maxHp * 100) + '%';
+    } else if (bb._on !== !!showB) { bb._on = !!showB; bb.classList.toggle('hidden', !showB); if (showB) $('bossName').textContent = `${b.d.name}${b.phase > 1 ? ' · ' + b.phase + '단계' : ''}`; }
     if (showB) { $('bossHp').style.width = Math.max(0, b.hp / b.maxHp * 100) + '%'; const nm = `${b.d.name}${b.phase > 1 ? ' · ' + b.phase + '단계' : ''}`; if ($('bossName').textContent !== nm) $('bossName').textContent = nm; }
     if (w) {
       const src = this.icon('weapon', w.key, w.paint);
@@ -4480,7 +4858,18 @@ function f3PropCanvases() {
     P(10, 12, 44, 24, '#15171f'); P(12, 14, 40, 20, '#3a0c0c'); P(24, 16, 16, 16, '#ff3030'); P(27, 19, 10, 10, '#ff8a80'); P(29, 21, 3, 3, '#ffffff');
     for (let k = 0; k < 4; k++) { P(12 + k * 11, 42, 8, 6, k === 1 ? '#e0b020' : '#55596b'); P(12 + k * 11, 42, 8, 1, '#8d93a8'); }
   });
-  F3.propC = { [TILE_CRATE]: crate, [TILE_GEN]: gen, [TILE_BARREL]: barrel, [TILE_DOOR]: door, [TILE_ALARM]: alarm };
+  // HQ defense: HQ terminal, sandbag barricade, turret base (the turret head is a sprite: defSprites3d)
+  const hq = mk('#0b0b12', P => {
+    P(2, 2, 60, 60, '#3a4a66'); P(2, 2, 60, 5, '#6c84b0'); P(2, 56, 60, 6, '#26324a');
+    P(10, 12, 44, 28, '#15171f'); P(12, 14, 40, 24, '#0c2a3a'); for (let k = 0; k < 5; k++) P(15, 17 + k * 4, 14 + (k * 7) % 20, 2, '#3fb8ff');
+    P(44, 44, 10, 10, '#1b1c22'); P(46, 46, 6, 6, '#4fe08a'); for (const [a, b] of [[4, 44], [14, 44], [24, 44]]) P(a, b, 8, 8, '#e0b020');
+  });
+  const barri = mk('#4a4030', P => {
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) { const x = c * 18 - (r % 2) * 9, y = 4 + r * 15; P(x + 1, y, 16, 13, '#8a7a52'); P(x + 1, y, 16, 2, '#b0a070'); P(x + 1, y + 11, 16, 2, '#5a4e36'); }
+    P(26, 0, 12, 64, '#55596b'); P(26, 0, 12, 3, '#8d93a8'); P(31, 6, 2, 52, '#33374a');
+  });
+  const tur = mk('#0b0b12', P => { P(2, 2, 60, 60, '#4a4f63'); P(2, 2, 60, 5, '#7d849c'); for (const [a, b] of [[4, 8], [52, 8]]) P(a, b, 8, 50, '#e0b020'); for (let k = 0; k < 5; k++) P(4, 12 + k * 10, 8, 4, '#1b1c22'); });
+  F3.propC = { [TILE_CRATE]: crate, [TILE_GEN]: gen, [TILE_BARREL]: barrel, [TILE_DOOR]: door, [TILE_ALARM]: alarm, [TILE_HQ]: hq, [TILE_BARRI]: barri, [TILE_TURRET]: tur };
   return F3.propC;
 }
 // fine grain laid over the floor picture (aoMap: it only darkens): scratches and specks indoors, blades of grass outdoors.
@@ -4495,7 +4884,7 @@ function f3DetailCanvas(field) {
   for (let k = 0; k < 6; k++) { const a = noiseAt(k, 5, 82) * 128, b = noiseAt(k, 6, 82) * 128, r = 10 + noiseAt(k, 7, 82) * 16, g = x.createRadialGradient(a, b, 1, a, b, r); g.addColorStop(0, 'rgba(0,0,0,0.16)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(a - r, b - r, r * 2, r * 2); }
   return c;
 }
-const F3_PROP = { [TILE_CRATE]: [1, 13], [TILE_GEN]: [1, 17], [TILE_BARREL]: [3, 13], [TILE_DOOR]: [0, 0], [TILE_ALARM]: [4, 15] };   // [inset, height (0 = wall height)]
+const F3_PROP = { [TILE_CRATE]: [1, 13], [TILE_GEN]: [1, 17], [TILE_BARREL]: [3, 13], [TILE_DOOR]: [0, 0], [TILE_ALARM]: [4, 15], [TILE_HQ]: [0, 18], [TILE_BARRI]: [0, 8], [TILE_TURRET]: [4, 6] };   // [inset, height (0 = wall height)]
 
 // ---------- upright sprites (the 2D game only has top-down characters) ----------
 // drawn in code at 4 px per world unit: view 'f' front / 'b' back / 'r' 'l' side, step 0 / 1 = two frames of the walk
@@ -4976,7 +5365,7 @@ function f3Build(m) {
   F3.snap = m.tiles.slice();
   // exit: indoor = pad on the floor + light column, outdoor = tall light column over the landing zone
   const ex = m.exit.tx * T, ez = m.exit.ty * T, bh = fld ? 80 : F3.wallH;
-  if (!fld) {
+  if (!fld && !m.dfn) {   // (defense missions have no exit)
     F3.exitC = [false, true].map(a => { const c = mkCanvas(FT, FT); exitF(c.getContext('2d'), 0, 0, a, 0.2); return c; });
     g = f3Geo(); f3Quad(g, [ex, 0.08, ez + T], [ex + T, 0.08, ez + T], [ex + T, 0.08, ez], [ex, 0.08, ez], 1);
     F3.exitPad = f3Mesh(g, f3Tex(F3.exitC[0])); sc.add(F3.exitPad);
@@ -5196,6 +5585,7 @@ function f3Render(ctx, m, t, dt) {
   });
   if (m.mines) m.mines.forEach(o => f3Sprite(f3IconCanvas('mine'), o.x, -0.8, o.y, 0.6));
   if (m.nades) m.nades.forEach(o => f3Sprite(f3IconCanvas(o.kind === 'flash' ? 'flashb' : 'nade'), o.x, o.z - 1, o.y, 0.5));
+  if (m.dfn) defSprites3d(m, t);
   for (let i = F3.sn; i < F3.pool.length; i++) F3.pool[i].visible = false;
   if (F3.heli && F3.heli.visible) f3Shade(hl.x, hl.y, 62 - 22 * Math.min(1, f3HeliAlt(hl) / 75));
   F3.shadow.count = F3.shN; F3.shadow.instanceMatrix.needsUpdate = true;
@@ -5304,6 +5694,7 @@ function f3Overlay(ctx, m, t) {
     const q = f3Project(x, 20, y); if (!q) return;
     ctx.fillStyle = '#000'; ctx.fillRect(q.x - 10, q.y - 2, 20, 2.5); ctx.fillStyle = '#ff8a3a'; ctx.fillRect(q.x - 10, q.y - 2, 20 * g.hp / g.maxHp, 2.5);
   });
+  if (m.dfn) defOverlay3d(ctx, m, t);
   if (m.dog && !m.dog.hidden && m.dog.sensed) m.dog.sensed.forEach(e => {
     if (!m.enemies.includes(e) || (visibleAt(m, e.x, e.y) && losClear(m, p.x, p.y, e.x, e.y))) return;
     const q = f3Project(e.x, 10, e.y); if (!q) return;
@@ -5482,7 +5873,7 @@ function f3Radar(ctx, m, t) {
     if (i < 0 || j < 0 || i >= m.W || j >= m.H) continue;
     const k = j * m.W + i; if (!m.explored[k]) continue;
     const tt = m.tiles[k];
-    ctx.fillStyle = tt === TILE_WALL ? (m.field ? (m.deco[k] === W_BLD ? '#8b8478' : m.deco[k] === W_ROCK ? '#6a6e73' : '#1e4423') : '#59607a') : tt === TILE_CRATE ? '#6e4b2a' : tt === TILE_GEN ? '#ff5544' : tt === TILE_BARREL ? '#d04020' : tt === TILE_DOOR ? '#e0b020' : tt === TILE_ALARM ? '#ff3060' : m.field ? 'rgba(70,87,58,0.6)' : 'rgba(60,66,90,0.55)';
+    ctx.fillStyle = tt === TILE_WALL ? (m.field ? (m.deco[k] === W_BLD ? '#8b8478' : m.deco[k] === W_ROCK ? '#6a6e73' : '#1e4423') : '#59607a') : tt === TILE_CRATE ? '#6e4b2a' : tt === TILE_GEN ? '#ff5544' : tt === TILE_BARREL ? '#d04020' : tt === TILE_DOOR ? '#e0b020' : tt === TILE_ALARM ? '#ff3060' : tt === TILE_HQ ? '#3fb8ff' : tt === TILE_BARRI ? '#a08050' : tt === TILE_TURRET ? '#6fdc6f' : m.field ? 'rgba(70,87,58,0.6)' : 'rgba(60,66,90,0.55)';
     ctx.fillRect(X(i), Y(j), s + 0.2, s + 0.2);
   }
   ctx.fillStyle = m.exit.active ? ((t * 3 | 0) % 2 ? '#4fe08a' : '#ffffff') : '#2a6a40'; ctx.fillRect(X(m.exit.tx) - 0.5, Y(m.exit.ty) - 0.5, s + 1, s + 1);
@@ -5827,7 +6218,8 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (Game.mode === 'mission' && !Game.paused && M && M.state === 'play' && $('modal').classList.contains('hidden')) {
     if (e.code === 'KeyR') reload(M);
-    if (e.code === 'KeyZ') F3.ads = !F3.ads;   // sniper scope on / off (first person)
+    if (e.code === 'KeyZ') F3.ads = !F3.ads;
+    if (e.code === 'KeyB' && M.dfn) defBuild(M);   // defense: build on the pad next to the player   // sniper scope on / off (first person)
     if (e.code === 'KeyQ' || e.code === 'Digit1' || e.code === 'Digit2') swapWeapon(M);
     if (e.code === 'KeyM' || e.code === 'Tab') { Game.mapHeld = true; e.preventDefault(); }
     const sk = { KeyG: 'grenade', KeyF: 'flash', KeyT: 'flare', KeyE: 'mine', KeyH: 'medkit' }[e.code];
@@ -5941,6 +6333,7 @@ function nadeEnd(e, fire) {
   el.addEventListener('pointerup', e => nadeEnd(e, true));
   el.addEventListener('pointercancel', e => nadeEnd(e, false));
 });
+$('bBuild').addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); SFX.init(); if (M && M.dfn) defBuild(M); });
 ['bMine', 'bMed'].forEach(id => {
   const el = $(id);
   el.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); SFX.init(); if (M) useSupply(M, el.dataset.k); });
