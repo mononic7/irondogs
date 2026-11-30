@@ -2752,12 +2752,39 @@ function renderHeli(ctx, m, t) {
 // ===================================================================
 // dog.js - war dog companion: follows the player on missions, bites and pins awake enemies,
 //          sniffs out sleeping enemies (marked through the fog), gains levels; also walks in the armory
-// save: S.dog = { name, lvl, xp, fur, collar }
+// save: S.dog = { name, lvl, xp, fur, collar, breed, food: { basic, premium, special } }  (breed / food may be missing in old saves)
 // ===================================================================
 const DOG = {
-  speed: 96, dmg: 8, lvlDmg: 0.12, missionMul: 0.15, biteCd: 1.0, hold: 0.6, range: 120, leash: 170, sense: 110, follow: 20,
-  xpKill: 6, xpWin: 25, maxLvl: 10,
+  speed: 96, dmg: 8, lvlDmg: 0.12, missionMul: 0.15, leash: 170, follow: 20,
+  xpKill: 0, xpWin: 0, maxLvl: 10,   // v4.5: levels come from food only (set these above 0 to give mission xp again)
 };
+// breeds (v4.5): each one has its own job. dmg = bite multiplier, cd = seconds between bites, hold = pin time (+holdLvl per level),
+// sense = smell range (+senseLvl per level), awake = also smells awake enemies, range = how far it runs for a target, scale = size
+const DOG_BREEDS = {
+  shepherd: { name: '셰퍼드', role: '제압', dmg: 1.0, cd: 1.0, hold: 1.4, holdLvl: 0.1, speed: 1.0, range: 120, sense: 110, senseLvl: 0, awake: false, scale: 1.0,
+              desc: '깨어 있는 적을 물어 오래 붙잡아 둡니다(대형·유니크·보스 제외). 붙잡힌 적은 그 자리에서 움직이지 못합니다(공격은 함).' },
+  beagle:   { name: '비글', role: '탐지', dmg: 0.5, cd: 1.2, hold: 0, holdLvl: 0, speed: 0.95, range: 90, sense: 220, senseLvl: 10, awake: true, scale: 0.85,
+              desc: '코가 아주 좋습니다. 넓은 범위에서 잠든 적과 깨어 있는 적을 모두 벽·안개 너머까지 찾아 표시하고 작은 지도에도 알려 줍니다. 무는 힘은 약하고 붙잡지 못합니다.' },
+  malinois: { name: '말리노이즈', role: '공격', dmg: 2.2, cd: 0.6, hold: 0, holdLvl: 0, speed: 1.15, range: 150, sense: 60, senseLvl: 0, awake: false, scale: 1.05,
+              desc: '빠르고 사납습니다. 멀리 있는 적까지 달려가 강하게 자주 물어 직접 쓰러뜨립니다. 붙잡지는 못하고 냄새 감지는 짧습니다.' },
+};
+// food (v4.5): bought and fed in the dog panel; the only way to level the dog
+const DOG_FOODS = {
+  basic:   { name: '일반 사료', price: 150, xp: 20 },
+  premium: { name: '고급 사료', price: 400, xp: 60 },
+  special: { name: '특제 사료', price: 1000, xp: 170 },
+};
+function dogBreed(d) { return DOG_BREEDS[(d || dogSave()).breed] || DOG_BREEDS.shepherd; }
+function dogFood(d) { d = d || dogSave(); d.food = Object.assign({ basic: 0, premium: 0, special: 0 }, d.food); return d.food; }
+// numbers for the dog's breed at its level (mission level L scales the bite like before)
+function dogStats(d, L) {
+  d = d || dogSave(); const b = dogBreed(d), lv = d.lvl;
+  return { bite: dogBite(lv, L) * b.dmg, cd: b.cd, hold: b.hold ? b.hold + b.holdLvl * (lv - 1) : 0, sense: b.sense + b.senseLvl * (lv - 1),
+    speed: DOG.speed * b.speed * (1 + 0.03 * (lv - 1)), range: b.range, awake: b.awake };
+}
+function dogBuyFood(k) { const f = DOG_FOODS[k]; if (!f || S.credits < f.price) return false; S.credits -= f.price; dogFood()[k]++; return true; }
+// feed one: returns levels gained, or -1 when there is none / max level
+function dogFeed(k) { const d = dogSave(), f = DOG_FOODS[k], st = dogFood(d); if (!f || st[k] <= 0 || d.lvl >= DOG.maxLvl) return -1; st[k]--; return dogAddXp(f.xp); }
 const DOG_FURS = {
   brown: { name: '갈색', lvl: 1, base: '#8a5a32', dark: '#5e3a1e', light: '#c89a6a' },
   black: { name: '검정', lvl: 1, base: '#2e2e33', dark: '#16161a', light: '#6a6a72' },
@@ -2769,7 +2796,7 @@ const DOG_FURS = {
 };
 const DOG_COLLARS = ['#c0392b', '#2e86de', '#27ae60', '#f1c40f', '#8e44ad', '#ecf0f1', '#1b1b1f'];
 function dogXpNeed(l) { return 50 + l * 40; }
-function dogSave() { S.dog = S.dog || { name: '렉스', lvl: 1, xp: 0, fur: 'brown', collar: DOG_COLLARS[0] }; return S.dog; }
+function dogSave() { S.dog = S.dog || { name: '렉스', lvl: 1, xp: 0, fur: 'brown', collar: DOG_COLLARS[0] }; if (!S.dog.breed) S.dog.breed = 'shepherd'; return S.dog; }
 function dogBite(lvl, L) { return DOG.dmg * (1 + DOG.lvlDmg * (lvl - 1)) * (1 + DOG.missionMul * ((L || 1) - 1)); }
 function dogAddXp(n) {
   const d = dogSave(); let ups = 0;
@@ -2781,7 +2808,7 @@ function dogAddXp(n) {
 
 // ---------------- drawing (world units, top-down, facing ang) ----------------
 function drawDog(ctx, x, y, ang, look, t, moving, scale) {
-  const f = DOG_FURS[look.fur] || DOG_FURS.brown, s = scale || 1, step = moving ? Math.sin(t * 18) : 0;
+  const f = DOG_FURS[look.fur] || DOG_FURS.brown, br = look.breed || 'shepherd', s = (scale || 1) * (DOG_BREEDS[br] || DOG_BREEDS.shepherd).scale, step = moving ? Math.sin(t * 18) : 0;
   ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x + 1, y + 3.5 * s, 7 * s, 2.6 * s, 0, 0, 6.2832); ctx.fill();
   ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.scale(s, s);
   // legs
@@ -2799,9 +2826,11 @@ function drawDog(ctx, x, y, ang, look, t, moving, scale) {
   ctx.fillStyle = look.collar || '#c0392b'; ctx.fillRect(3.4, -2.3, 1.3, 4.6);
   ctx.fillStyle = '#ffd34a'; ctx.fillRect(4.0, 1.9, 0.8, 0.8);
   // head, ears, snout
-  ctx.fillStyle = f.dark; ctx.beginPath(); ctx.moveTo(4.4, -1.6); ctx.lineTo(5.0, -3.6); ctx.lineTo(6.2, -1.8); ctx.fill(); ctx.beginPath(); ctx.moveTo(4.4, 1.6); ctx.lineTo(5.0, 3.6); ctx.lineTo(6.2, 1.8); ctx.fill();
+  ctx.fillStyle = f.dark;
+  if (br === 'beagle') { ctx.beginPath(); ctx.ellipse(5.2, -2.7, 1.9, 1.1, 0.3, 0, 6.2832); ctx.fill(); ctx.beginPath(); ctx.ellipse(5.2, 2.7, 1.9, 1.1, -0.3, 0, 6.2832); ctx.fill(); }   // floppy ears
+  else { const e = br === 'malinois' ? 4.2 : 3.6; ctx.beginPath(); ctx.moveTo(4.4, -1.6); ctx.lineTo(5.0, -e); ctx.lineTo(6.2, -1.8); ctx.fill(); ctx.beginPath(); ctx.moveTo(4.4, 1.6); ctx.lineTo(5.0, e); ctx.lineTo(6.2, 1.8); ctx.fill(); }
   ctx.fillStyle = f.base; ctx.beginPath(); ctx.arc(5.9, 0, 2.5, 0, 6.2832); ctx.fill();
-  ctx.fillStyle = f.light; ctx.beginPath(); ctx.ellipse(8.0, 0, 1.7, 1.25, 0, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = br === 'malinois' ? '#2a1a10' : br === 'beagle' ? '#f4efe6' : f.light; ctx.beginPath(); ctx.ellipse(8.0, 0, 1.7, 1.25, 0, 0, 6.2832); ctx.fill();   // malinois: black mask, beagle: white muzzle
   ctx.fillStyle = '#111'; ctx.fillRect(9.2, -0.5, 1, 1); ctx.fillRect(6.4, -1.3, 0.7, 0.7); ctx.fillRect(6.4, 0.6, 0.7, 0.7);
   ctx.restore();
 }
@@ -2809,8 +2838,9 @@ function drawDog(ctx, x, y, ang, look, t, moving, scale) {
 // ---------------- mission ----------------
 function dogInit(m) {
   const p = m.player, d = dogSave();
+  const st = dogStats(d, m.L);
   m.dog = { x: p.x - 10, y: p.y + 6, r: 4, ang: 0, t: 0, moving: false, target: null, retT: 0, biteT: 0, xp: 0, kills: 0, hidden: !!p.riding, sensed: [],
-    bite: dogBite(d.lvl, m.L), speed: DOG.speed * (1 + 0.03 * (d.lvl - 1)) };
+    breed: d.breed, bite: st.bite, speed: st.speed, cd: st.cd, hold: st.hold, sense: st.sense, range: st.range, awake: st.awake };
   unstick(m, m.dog);
 }
 // a spot next to the player that is reachable (never inside the closed vault)
@@ -2842,7 +2872,7 @@ function dogUpdate(m, dt) {
     let best = null, bd = 1e9;
     m.enemies.forEach(e => {
       if (e.state === 'sleep' || e.d.fly || dist(e, p) > DOG.leash || (e === g.skip && g.skipT > 0)) return;
-      const d = dist(e, g); if (d > DOG.range || !dogPathClear(m, g.x, g.y, e.x, e.y)) return;
+      const d = dist(e, g); if (d > g.range || !dogPathClear(m, g.x, g.y, e.x, e.y)) return;
       const sc = d + dist(e, p) * 0.5; if (sc < bd) { bd = sc; best = e; }
     });
     if (best && best !== g.target) { g.target = best; SFX.play('bark', 1500, g.x, g.y); }
@@ -2854,8 +2884,8 @@ function dogUpdate(m, dt) {
     if (d > e.r + g.r + 2 && !dogPathClear(m, g.x, g.y, e.x, e.y)) { g.skip = e; g.skipT = 3; g.target = null; }   // something in the way: give up on it for a while
     else if (d > e.r + g.r + 2) { tx = (e.x - g.x) / d; ty = (e.y - g.y) / d; }
     else if (g.biteT <= 0) {
-      g.biteT = DOG.biteCd;
-      if (!e.d.heavy && !e.d.unique && !e.d.scale) e.holdT = Math.max(e.holdT || 0, DOG.hold);
+      g.biteT = g.cd;
+      if (g.hold > 0 && !e.d.heavy && !e.d.unique && !e.d.scale && !e.d.boss) e.holdT = Math.max(e.holdT || 0, g.hold);
       damageEnemy(m, e, g.bite, g.ang, false);
       if (!m.enemies.includes(e)) { g.kills++; g.xp += DOG.xpKill; g.target = null; }
       puff(m, e.x, e.y, 4, ['#8a2020', '#ffffff'], 30, 0.2);
@@ -2877,8 +2907,8 @@ function dogUpdate(m, dt) {
   if (!g.moving && !g.target && dist(g, p) > DOG.follow + 40) g.stuck = (g.stuck || 0) + dt;   // can't find a way (e.g. shut in)
   // lost or stuck for a while: catch up next to the player
   if (dist(g, p) > 260 || g.stuck > 1.5) { dogPlace(m, g); g.stuck = 0; g.target = null; }
-  // sniff sleeping enemies nearby
-  g.sensed = m.enemies.filter(e => e.state === 'sleep' && dist(e, g) < DOG.sense);
+  // sniff enemies nearby (sleeping ones; the beagle also smells awake ones)
+  g.sensed = m.enemies.filter(e => (e.state === 'sleep' || g.awake) && dist(e, g) < g.sense);
   g.sensed.forEach(e => { if (!e.sniffed) { e.sniffed = true; SFX.play('bark', 1500, g.x, g.y); } });
 }
 function renderMissionDog(ctx, m, t) {
@@ -2889,7 +2919,7 @@ function renderMissionDog(ctx, m, t) {
 function renderDogSense(ctx, m, t) {
   const g = m.dog; if (!g || g.hidden) return;
   g.sensed.forEach(e => {
-    if (!m.enemies.includes(e)) return;
+    if (!m.enemies.includes(e) || (e.state !== 'sleep' && visibleAt(m, e.x, e.y))) return;   // awake and already in sight: no mark needed
     const y = e.y - e.r - 9 + Math.sin(t * 4) * 0.8, pulse = 0.5 + 0.5 * Math.sin(t * 6);
     ctx.strokeStyle = `rgba(255,170,60,${0.35 + 0.35 * pulse})`; ctx.lineWidth = 0.75; ctx.beginPath(); ctx.arc(e.x, e.y, e.r + 4 + pulse * 2, 0, 6.2832); ctx.stroke();
     // paw print
@@ -2902,7 +2932,7 @@ function renderDogSense(ctx, m, t) {
 function dogFinish(m, win) {
   const g = m.dog; if (!g) return null;
   const xp = g.xp + (win ? DOG.xpWin : 0), ups = dogAddXp(xp), d = dogSave();
-  return { name: d.name, xp, ups, lvl: d.lvl, kills: g.kills };
+  return { name: d.name, xp, ups, lvl: d.lvl, kills: g.kills, breed: dogBreed(d).name };
 }
 
 // ---------------- armory: the dog trots after the hero ----------------
@@ -3794,14 +3824,26 @@ const UI = {
   },
   // ---------------- war dog ----------------
   p_dog() {
-    const d = dogSave(), need = dogXpNeed(d.lvl), max = d.lvl >= DOG.maxLvl;
+    const d = dogSave(), need = dogXpNeed(d.lvl), max = d.lvl >= DOG.maxLvl, br = dogBreed(d), st = dogStats(d, 1), food = dogFood(d);
     let h = `<div class="row"><img src="${dogURL()}" width="96" height="64" style="image-rendering:auto"><div class="grow">
-      <div class="t">${d.name.replace(/</g, '')} <span style="color:var(--acc)">Lv ${d.lvl}</span></div>
+      <div class="t">${d.name.replace(/</g, '')} <span style="color:var(--acc)">Lv ${d.lvl}</span> <span class="s">${br.name} · ${br.role}</span></div>
       <div class="s">${max ? '최고 레벨' : `경험치 ${fmt(d.xp)} / ${fmt(need)}`}</div><div class="bar" style="height:4px;background:#000;margin-top:4px"><i style="display:block;height:100%;background:var(--acc);width:${max ? 100 : d.xp / need * 100}%"></i></div></div></div>
-      <div class="s" style="margin:6px 0">임무마다 함께 출격합니다. 깨어 있는 적에게 달려가 물고(대형·유니크 적 제외) ${DOG.hold}초 동안 붙잡아 움직이지 못하게 합니다. 근처에 잠든 적이 있으면 짖고, 안개 너머라도 발자국 표시로 알려 줍니다. 드론은 물지 못하고, 군견은 다치지 않습니다. 처치할 때와 임무 성공 때 경험치를 얻습니다.</div>
-      <div class="stat"><span>물기 피해 (Lv 1 임무 기준)</span><b>${dogBite(d.lvl, 1).toFixed(1)}</b></div>
-      <div class="stat"><span>달리기 속도</span><b>${Math.round(DOG.speed * (1 + 0.03 * (d.lvl - 1)))}</b></div>
-      <div class="stat"><span>냄새 감지 범위</span><b>${(DOG.sense / T).toFixed(1)}칸</b></div>
+      <div class="s" style="margin:6px 0">임무마다 함께 출격합니다. 견종마다 맡는 일이 다릅니다. 드론은 물지 못하고, 군견은 다치지 않습니다. <b>레벨은 사료를 먹여서 올립니다.</b></div>
+      <h3>견종</h3><div class="row" style="flex-wrap:wrap;gap:6px">`;
+    for (const k in DOG_BREEDS) h += `<button class="small ${d.breed === k ? 'go' : ''}" data-a="dogBreed" data-k="${k}">${DOG_BREEDS[k].name} · ${DOG_BREEDS[k].role}</button>`;
+    h += `</div><div class="s" style="margin:6px 0">${br.desc}</div>
+      <div class="stat"><span>물기 피해 (Lv 1 임무 기준)</span><b>${st.bite.toFixed(1)} · ${st.cd}초마다</b></div>
+      <div class="stat"><span>붙잡기</span><b>${st.hold ? st.hold.toFixed(1) + '초' : '없음'}</b></div>
+      <div class="stat"><span>냄새 감지</span><b>${(st.sense / T).toFixed(1)}칸${st.awake ? ' (깨어 있는 적도)' : ' (잠든 적)'}</b></div>
+      <div class="stat"><span>달리기 속도 · 추적 거리</span><b>${Math.round(st.speed)} · ${(st.range / T).toFixed(1)}칸</b></div>
+      <h3>사료 (먹이면 경험치)</h3>`;
+    for (const k in DOG_FOODS) {
+      const f = DOG_FOODS[k], n = food[k];
+      h += `<div class="row"><div class="grow"><div class="t">${f.name} <span class="s">보유 ${n}</span></div><div class="s">경험치 +${f.xp}</div></div>
+        <button class="small" data-a="dogBuyFood" data-k="${k}" ${S.credits < f.price ? 'disabled' : ''}>구매 ◈${fmt(f.price)}</button>
+        <button class="small go" data-a="dogFeed" data-k="${k}" ${n <= 0 || max ? 'disabled' : ''}>먹이기</button></div>`;
+    }
+    h += `
       <h3>이름</h3><div class="row"><input type="text" id="dogName" maxlength="8" value="${d.name.replace(/"/g, '')}" style="flex:1"><button class="small" data-a="dogName">바꾸기</button></div>
       <h3>털색</h3><div class="row" style="flex-wrap:wrap;gap:6px">`;
     for (const k in DOG_FURS) {
@@ -3815,6 +3857,14 @@ const UI = {
   },
   a_dogName() { const v = ($('dogName').value || '').trim().slice(0, 8); if (!v) return; dogSave().name = v; saveGame(); SFX.play('bark'); this.render(); },
   a_dogFur(d) { const f = DOG_FURS[d.k]; if (!f || dogSave().lvl < f.lvl || (f.camp && !campCleared(f.camp))) return; dogSave().fur = d.k; saveGame(); SFX.play('click'); this.render(); },
+  a_dogBreed(d) { if (!DOG_BREEDS[d.k]) return; dogSave().breed = d.k; saveGame(); SFX.play('bark'); this.render(); },
+  a_dogBuyFood(d) { if (!dogBuyFood(d.k)) { this.toast('크레딧이 부족합니다'); return; } saveGame(); SFX.play('buy'); this.render(); },
+  a_dogFeed(d) {
+    const ups = dogFeed(d.k); if (ups < 0) return;
+    saveGame(); SFX.play(ups ? 'levelup' : 'bark');
+    const g = dogSave(); this.toast(ups ? `<b style="color:#d8a23a">${g.name.replace(/</g, '')} Lv ${g.lvl} 달성!</b>` : `${g.name.replace(/</g, '')}에게 ${DOG_FOODS[d.k].name}를 먹였습니다 (경험치 +${DOG_FOODS[d.k].xp})`);
+    this.render();
+  },
   a_dogCollar(d) { if (!DOG_COLLARS.includes(d.c)) return; dogSave().collar = d.c; saveGame(); SFX.play('click'); this.render(); },
   a_stat(d) { if (S.points > 0) { S.stats[d.k]++; S.points--; saveGame(); SFX.play('buy'); this.render(); } },
   heroURL() {
@@ -4189,7 +4239,7 @@ const UI = {
         if (rc.final) h += '<div class="s" style="margin-top:6px">— 1부 끝 —</div>';
       }
     }
-    if (r.dog) h += `<div class="stat"><span>군견 ${r.dog.name.replace(/</g, '')}${r.dog.kills ? ` (처치 ${r.dog.kills})` : ''}</span><b style="color:#d8a23a">경험치 +${r.dog.xp}${r.dog.ups ? ` · Lv ${r.dog.lvl} 달성!` : ''}</b></div>`;
+    if (r.dog && (r.dog.xp || r.dog.kills)) h += `<div class="stat"><span>군견 ${r.dog.name.replace(/</g, '')}${r.dog.kills ? ` (처치 ${r.dog.kills})` : ''}</span><b style="color:#d8a23a">${r.dog.xp ? `경험치 +${r.dog.xp}` : ''}${r.dog.ups ? ` · Lv ${r.dog.lvl} 달성!` : ''}</b></div>`;
     if (r.mods && r.mods.length) h += '<h3>획득 부품</h3>' + r.mods.map(it => `<div class="row" style="border-color:${RARITY[it.rarity].color}">${modBadge(it)}<div class="grow"><div class="t" style="color:${RARITY[it.rarity].color}">${MODS[it.mod].name}</div><div class="s">${RARITY[it.rarity].name} · ${modText(it)}</div></div></div>`).join('');
     if (r.items.length) h += '<h3>획득 장비</h3><div class="grid">' + r.items.map(it => `<div class="card" style="border-color:${RARITY[it.rarity].color}"><img src="${this.icon('gear', it.slot, it.color)}"><div style="color:${RARITY[it.rarity].color}">${it.name}</div><div class="s">${RARITY[it.rarity].name}</div></div>`).join('') + '</div>';
     if (r.soldCr) h += `<div class="s">보관함이 가득 차 일부 장비를 자동 판매했습니다 (◈${fmt(r.soldCr)})</div>`;
@@ -4511,8 +4561,10 @@ function f3CharCanvas(kind, look, view, step, sp) {
       a.E(24, 18, 15, 8, A); a.E(25, 22, 10, 3, Hc);
       a.L(19, 23, 20 + sw, 33, 2.6, sh(A, 0.85)); a.L(38, 22, 40 - sw, 33, 2.4, sh(A, 0.9));
       a.B(33, 12, 3, 9, '#c0392b'); a.B(33, 12, 1, 9, '#e8604e');
-      a.E(41, 11, 8, 7, A); a.B(36, 2, 3, 7, D); a.B(43, 2, 3, 6, D);
-      a.R(45, 11, 7, 5, Hc); a.B(50, 11, 2, 2, '#15161c'); a.B(46, 15, 4, 1, '#3a0f0f'); a.B(43, 8, 2, 2, '#15161c'); a.B(43, 8, 1, 1, '#ffffff');
+      a.E(41, 11, 8, 7, A);
+      if (V === 'beagle') { a.E(37, 13, 3, 6.5, D); a.R(45, 11, 7, 5, '#f4efe6'); }                                        // floppy ear, white muzzle
+      else if (V === 'malinois') { a.B(36, 0, 3, 9, D); a.B(43, 1, 3, 8, D); a.R(45, 11, 7, 5, '#2a1a10'); }             // tall ears, black mask
+      else { a.B(36, 2, 3, 7, D); a.B(43, 2, 3, 6, D); a.R(45, 11, 7, 5, Hc); } a.B(50, 11, 2, 2, '#15161c'); a.B(46, 15, 4, 1, '#3a0f0f'); a.B(43, 8, 2, 2, '#15161c'); a.B(43, 8, 1, 1, '#ffffff');
     } else if (kind === 'mutant') {
       a = f3Art(56, 72);
       const spots = (x0, x1) => { for (let k = 0; k < 44; k++) { const x = x0 + (noiseAt(k, 3, 5) * (x1 - x0) | 0), y = 23 + (noiseAt(k, 9, 2) * 30 | 0); if (a.b.get(x, y)) a.B(x, y, 1 + (k % 2), 1 + (k % 3 ? 0 : 1), sh(A, 0.68)); } };
@@ -5135,7 +5187,8 @@ function f3Render(ctx, m, t, dt) {
   if (m.dog && !m.dog.hidden && m.state !== 'dead') {
     const f = (typeof DOG_FURS !== 'undefined' && S.dog && DOG_FURS[S.dog.fur]) || { base: '#8a5a32', dark: '#5e3a1e', light: '#c89a6a' };
     const dg = m.dog, dq = near(dg, 20);
-    f3Sprite(f3CharCanvas('dog', { A: f.base, H: f.light, d: f.dark }, side(dg.ang), dg.moving ? (t * 8 | 0) & 1 : 0), dq.x, 0, dq.y, 0.8); f3Shade(dq.x, dq.y, 11);
+    const db = (S.dog && S.dog.breed) || 'shepherd', bs = (typeof DOG_BREEDS !== 'undefined' && DOG_BREEDS[db]) || { scale: 1 };
+    f3Sprite(f3CharCanvas('dog', { A: f.base, H: f.light, d: f.dark, V: db }, side(dg.ang), dg.moving ? (t * 8 | 0) & 1 : 0), dq.x, 0, dq.y, 0.8 * bs.scale); f3Shade(dq.x, dq.y, 11 * bs.scale);
   }
   m.pickups.forEach(o => {
     const c = o.type === 'key' ? f3IconCanvas('key') : o.type === 'mod' ? f3IconCanvas('mod') : iconSpriteHi('icon', o.type === 'gear' ? 'lootbox' : o.type === 'med' ? 'medkit' : o.type);
@@ -5682,7 +5735,8 @@ function walkRender(ctx, t, dt) {
     if (d < 14) { const a = d > 0.5 ? Math.atan2(dz, dx) : F3.yaw; x = p.x + Math.cos(a) * 14; z = p.z + Math.sin(a) * 14; }
     const fr = DOG_FURS[dogSave().fur] || DOG_FURS.brown, rx = -Math.sin(F3.yaw), ry = Math.cos(F3.yaw);
     const side = Math.cos(dg.ang) * rx + Math.sin(dg.ang) * ry > 0 ? 'r' : 'l';
-    f3Sprite(f3CharCanvas('dog', { A: fr.base, H: fr.light, d: fr.dark }, side, dg.moving ? (t * 8 | 0) & 1 : 0), x, 0, z, 0.8); f3Shade(x, z, 11);
+    const bs = dogBreed();
+    f3Sprite(f3CharCanvas('dog', { A: fr.base, H: fr.light, d: fr.dark, V: dogSave().breed }, side, dg.moving ? (t * 8 | 0) & 1 : 0), x, 0, z, 0.8 * bs.scale); f3Shade(x, z, 11 * bs.scale);
   }
   for (let i = F3.sn; i < F3.pool.length; i++) F3.pool[i].visible = false;
   F3.shadow.count = F3.shN; F3.shadow.instanceMatrix.needsUpdate = true;
