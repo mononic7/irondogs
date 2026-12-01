@@ -762,6 +762,8 @@ const RAID = {
   waves: 3, wavePerLvl: 5, maxWaves: 5,             // waves = 3 + level / 5 (at most 5)
   lossPct: 0.1, lossMax: 3000,                      // failing: lose 10% of the credits (at most 3000)
   rewardMul: 1.2,
+  deadline: 2,                                      // v4.9: left alone for this many other missions -> the armory is looted
+  ignorePct: 0.15, ignoreMax: 4500,                 // looted while left alone: 15% of the credits (at most 4500)
 };
 const DEFENSE_NAMES = ['통신 기지 사수', '최후 방어선', '전방 지휘소 방어', '본부 농성', '철벽 작전'];
 const FIELD_CHANCE = 0.4;     // share of offered missions that are ground missions
@@ -2285,12 +2287,13 @@ function finishMission(m) {
   refreshOffers(true);
   saveGame(true);
   const dog = dogFinish(m, win);
-  let raidLoss = 0, raidAlert = false;
+  let raidLoss = 0, raidAlert = false, raidLooted = 0, raidLeftN = 0;
   if (m.def.raid) { S.raid = null; if (!win) { raidLoss = Math.min(RAID.lossMax, Math.round(S.credits * RAID.lossPct)); S.credits -= raidLoss; } }
+  else if (S.raid) { raidLooted = raidTick(); raidLeftN = raidLeft(); }
   else raidAlert = raidRoll(m);
   const camp = m.def.camp ? campFinish(m, win) : null;
   saveGame(true);
-  UI.showResult({ win, cr, xp, ups, items: kept, soldCr, kills: m.kills, time: m.time, name: m.def.name, level: m.L, dog, mods: ms.kept, camp, hqLost: !!(m.dfn && m.dfn.lost), raid: !!m.def.raid, raidLoss, raidAlert });
+  UI.showResult({ win, cr, xp, ups, items: kept, soldCr, kills: m.kills, time: m.time, name: m.def.name, level: m.L, dog, mods: ms.kept, camp, hqLost: !!(m.dfn && m.dfn.lost), raid: !!m.def.raid, raidLoss, raidAlert, raidLooted, raidLeftN });
 }
 
 // ---------------- rendering ----------------
@@ -3341,9 +3344,19 @@ function genRaid(def) {
   };
 }
 // after a finished mission: sometimes raiders hit the armory (stays until it is fought off)
+function raidLeft() { return S.raid ? (S.raid.left == null ? RAID.deadline : S.raid.left) : 0; }   // missions left before a pending raid loots the armory (old saves: full)
+// a pending raid not defended: each other finished mission counts down; at 0 the armory is looted -> credits lost
+function raidTick() {
+  if (!S.raid) return 0;
+  S.raid.left = raidLeft() - 1;
+  if (S.raid.left > 0) return 0;
+  S.raid = null;
+  const loss = Math.min(RAID.ignoreMax, Math.round(S.credits * RAID.ignorePct)); S.credits -= loss;
+  return loss;
+}
 function raidRoll(m) {
   if (!S || S.raid || m.def.raid || S.lvl < RAID.minLvl || Math.random() >= RAID.chance) return false;
-  S.raid = { seed: (Math.random() * 1e9) >>> 0, at: Date.now() };
+  S.raid = { seed: (Math.random() * 1e9) >>> 0, at: Date.now(), left: RAID.deadline };
   return true;
 }
 
@@ -4275,6 +4288,7 @@ const UI = {
     $('hCr').textContent = fmt(S.credits);
     $('hPts').classList.toggle('hidden', !S.points);
     $('bRaid').classList.toggle('hidden', !S.raid);
+    if (S.raid) $('bRaid').textContent = `⚠ 무기창고 습격! · ${raidLeft()}회 남음`;
     const g = roomGrade();
     $('hGrade').innerHTML = `창고 ${'★'.repeat(g.grade)}<span style="color:#8d93a8;font-size:11px">${g.score}${g.next ? '/' + g.next : ''}점 · 보상 +${(g.grade - 1) * 5}%</span>`;
   },
@@ -4631,7 +4645,7 @@ const UI = {
     refreshOffers();
     let h = top + '<div class="s" style="margin-bottom:8px">목표를 모두 달성한 뒤 초록색 출구로 나가면 성공입니다. 지상 작전은 헬기로 강하하고, 착륙 지점(H)에서 헬기를 불러 탑승하면 성공입니다. 본부 방어는 몰려오는 공격을 모두 막으면 성공, 본부가 부서지면 실패입니다. 쓰러지면 획득한 크레딧·경험치의 절반만 남고 장비는 잃습니다.</div>';
     if (S.raid) h += `<div class="row" style="border-color:#ff6050"><div class="grow"><div class="t" style="color:#ff7060">⚠ 무기창고 습격</div>
-        <div class="s">꾸민 무기창고에 적이 쳐들어왔습니다. 무기 보관함을 지키세요 — 실패하면 크레딧 ${Math.round(RAID.lossPct * 100)}%(최대 ◈${fmt(RAID.lossMax)})를 잃습니다</div></div><button class="go" data-a="raidgo">방어</button></div>`;
+        <div class="s">꾸민 무기창고에 적이 쳐들어왔습니다. 무기 보관함을 지키세요 — 실패하면 크레딧 ${Math.round(RAID.lossPct * 100)}%(최대 ◈${fmt(RAID.lossMax)})를 잃습니다. <b style="color:#ff7060">다른 임무를 ${raidLeft()}번 더 마치면</b> 그냥 털려서 ${Math.round(RAID.ignorePct * 100)}%(최대 ◈${fmt(RAID.ignoreMax)})를 잃습니다</div></div><button class="go" data-a="raidgo">방어</button></div>`;
     S.offers.forEach((o, i) => {
       const diff = o.level - S.lvl, col = diff >= 2 ? 'var(--bad)' : diff >= 0 ? 'var(--acc)' : 'var(--good)';
       h += `<div class="row"><div class="grow"><div class="t">${o.name} <span style="color:${col}">권장 Lv ${o.level}</span></div>
@@ -4729,7 +4743,9 @@ const UI = {
     if (r.hqLost) h += `<div class="s" style="margin-top:8px;color:#ff7060">${r.raid ? '무기 보관함이 털렸습니다' : '본부가 파괴되었습니다'}.</div>`;
     if (r.raidLoss) h += `<div class="stat"><span>도둑맞은 크레딧</span><b style="color:#ff7060">-◈${fmt(r.raidLoss)}</b></div>`;
     if (r.raid && r.win) h += '<div class="s" style="margin-top:8px;color:#4fe08a">무기창고를 지켜 냈습니다.</div>';
-    if (r.raidAlert) h += '<div class="big2 lose" style="font-size:18px;margin-top:8px">⚠ 무기창고가 습격당하고 있습니다!</div><div class="s">기지 위쪽의 [무기창고 습격] 버튼으로 막으러 가세요.</div>';
+    if (r.raidAlert) h += '<div class="big2 lose" style="font-size:18px;margin-top:8px">⚠ 무기창고가 습격당하고 있습니다!</div><div class="s">기지 위쪽의 [무기창고 습격] 버튼으로 막으러 가세요. 다른 임무를 ' + RAID.deadline + '번 더 마칠 때까지 막지 않으면 털립니다.</div>';
+    if (r.raidLooted) h += `<div class="big2 lose" style="font-size:18px;margin-top:8px">무기창고를 비운 사이 털렸습니다!</div><div class="stat"><span>도둑맞은 크레딧</span><b style="color:#ff7060">-◈${fmt(r.raidLooted)}</b></div>`;
+    else if (r.raidLeftN) h += `<div class="s" style="margin-top:8px;color:#ff7060">⚠ 무기창고 습격을 아직 막지 않았습니다 — ${r.raidLeftN === 1 ? '다음 임무를 마치면 털립니다!' : '임무 ' + r.raidLeftN + '번 남음'}</div>`;
     if (!r.win) h += '<div class="s" style="margin-top:8px">실패하여 크레딧·경험치의 절반만 받았고, 임무 중 주운 장비는 잃었습니다.</div>';
     if (r.camp) {
       const c = r.camp;
