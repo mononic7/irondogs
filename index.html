@@ -2801,12 +2801,13 @@ const DOG = {
 };
 // breeds (v4.5): each one has its own job. dmg = bite multiplier, cd = seconds between bites, hold = pin time (+holdLvl per level),
 // sense = smell range (+senseLvl per level), awake = also smells awake enemies, range = how far it runs for a target, scale = size
+// mem = seconds a mark stays after the scent is lost, around = also smells around the player (not only the dog)
 const DOG_BREEDS = {
-  shepherd: { name: '셰퍼드', role: '제압', dmg: 1.0, cd: 1.0, hold: 1.4, holdLvl: 0.1, speed: 1.0, range: 120, sense: 110, senseLvl: 0, awake: false, scale: 1.0,
+  shepherd: { name: '셰퍼드', role: '제압', dmg: 1.0, cd: 1.0, hold: 1.4, holdLvl: 0.1, speed: 1.0, range: 120, sense: 110, senseLvl: 0, awake: false, mem: 0, around: false, scale: 1.0,
               desc: '깨어 있는 적을 물어 오래 붙잡아 둡니다(대형·유니크·보스 제외). 붙잡힌 적은 그 자리에서 움직이지 못합니다(공격은 함).' },
-  beagle:   { name: '비글', role: '탐지', dmg: 0.5, cd: 1.2, hold: 0, holdLvl: 0, speed: 0.95, range: 90, sense: 220, senseLvl: 10, awake: true, scale: 0.85,
-              desc: '코가 아주 좋습니다. 넓은 범위에서 잠든 적과 깨어 있는 적을 모두 벽·안개 너머까지 찾아 표시하고 작은 지도에도 알려 줍니다. 무는 힘은 약하고 붙잡지 못합니다.' },
-  malinois: { name: '말리노이즈', role: '공격', dmg: 2.2, cd: 0.6, hold: 0, holdLvl: 0, speed: 1.15, range: 150, sense: 60, senseLvl: 0, awake: false, scale: 1.05,
+  beagle:   { name: '비글', role: '탐지', dmg: 0.5, cd: 1.2, hold: 0, holdLvl: 0, speed: 0.95, range: 90, sense: 320, senseLvl: 20, awake: true, mem: 4, around: true, scale: 0.85,   // v5.2: 220 (+10) -> 320 (+20), marks linger, smells around the player too
+              desc: '코가 아주 좋습니다. 아주 넓은 범위(개와 플레이어 주변 모두)에서 잠든 적과 깨어 있는 적을 벽·안개 너머까지 찾아 표시하고 작은 지도에도 알려 줍니다. 냄새를 놓쳐도 표시가 4초 동안 남습니다. 무는 힘은 약하고 붙잡지 못합니다.' },
+  malinois: { name: '말리노이즈', role: '공격', dmg: 2.2, cd: 0.6, hold: 0, holdLvl: 0, speed: 1.15, range: 150, sense: 60, senseLvl: 0, awake: false, mem: 0, around: false, scale: 1.05,
               desc: '빠르고 사납습니다. 멀리 있는 적까지 달려가 강하게 자주 물어 직접 쓰러뜨립니다. 붙잡지는 못하고 냄새 감지는 짧습니다.' },
 };
 // food (v4.5): bought and fed in the dog panel; the only way to level the dog
@@ -2821,7 +2822,7 @@ function dogFood(d) { d = d || dogSave(); d.food = Object.assign({ basic: 0, pre
 function dogStats(d, L) {
   d = d || dogSave(); const b = dogBreed(d), lv = d.lvl;
   return { bite: dogBite(lv, L) * b.dmg, cd: b.cd, hold: b.hold ? b.hold + b.holdLvl * (lv - 1) : 0, sense: b.sense + b.senseLvl * (lv - 1),
-    speed: DOG.speed * b.speed * (1 + 0.03 * (lv - 1)), range: b.range, awake: b.awake };
+    speed: DOG.speed * b.speed * (1 + 0.03 * (lv - 1)), range: b.range, awake: b.awake, mem: b.mem || 0, around: !!b.around };
 }
 function dogBuyFood(k) { const f = DOG_FOODS[k]; if (!f || S.credits < f.price) return false; S.credits -= f.price; dogFood()[k]++; return true; }
 // feed one: returns levels gained, or -1 when there is none / max level
@@ -2881,7 +2882,7 @@ function dogInit(m) {
   const p = m.player, d = dogSave();
   const st = dogStats(d, m.L);
   m.dog = { x: p.x - 10, y: p.y + 6, r: 4, ang: 0, t: 0, moving: false, target: null, retT: 0, biteT: 0, xp: 0, kills: 0, hidden: !!p.riding, sensed: [],
-    breed: d.breed, bite: st.bite, speed: st.speed, cd: st.cd, hold: st.hold, sense: st.sense, range: st.range, awake: st.awake };
+    breed: d.breed, bite: st.bite, speed: st.speed, cd: st.cd, hold: st.hold, sense: st.sense, range: st.range, awake: st.awake, mem: st.mem, around: st.around };
   unstick(m, m.dog);
 }
 // a spot next to the player that is reachable (never inside the closed vault)
@@ -2949,7 +2950,13 @@ function dogUpdate(m, dt) {
   // lost or stuck for a while: catch up next to the player
   if (dist(g, p) > 260 || g.stuck > 1.5) { dogPlace(m, g); g.stuck = 0; g.target = null; }
   // sniff enemies nearby (sleeping ones; the beagle also smells awake ones)
-  g.sensed = m.enemies.filter(e => (e.state === 'sleep' || g.awake) && dist(e, g) < g.sense);
+  // (beagle: around the player as well, and a lost scent stays marked for g.mem seconds)
+  g.sensed = m.enemies.filter(e => {
+    if (!(e.state === 'sleep' || g.awake)) return false;
+    if (dist(e, g) < g.sense || (g.around && dist(e, p) < g.sense)) { e.scentT = g.mem; return true; }
+    if (e.scentT > 0) { e.scentT -= dt; return e.scentT > 0; }
+    return false;
+  });
   g.sensed.forEach(e => { if (!e.sniffed) { e.sniffed = true; SFX.play('bark', 1500, g.x, g.y); } });
 }
 function renderMissionDog(ctx, m, t) {
@@ -4216,7 +4223,7 @@ const UI = {
     h += `</div><div class="s" style="margin:6px 0">${br.desc}</div>
       <div class="stat"><span>물기 피해 (Lv 1 임무 기준)</span><b>${st.bite.toFixed(1)} · ${st.cd}초마다</b></div>
       <div class="stat"><span>붙잡기</span><b>${st.hold ? st.hold.toFixed(1) + '초' : '없음'}</b></div>
-      <div class="stat"><span>냄새 감지</span><b>${(st.sense / T).toFixed(1)}칸${st.awake ? ' (깨어 있는 적도)' : ' (잠든 적)'}</b></div>
+      <div class="stat"><span>냄새 감지</span><b>${(st.sense / T).toFixed(1)}칸${st.awake ? ' (깨어 있는 적도)' : ' (잠든 적)'}${st.around ? ' · 내 주변도 · 표시 ' + st.mem + '초 유지' : ''}</b></div>
       <div class="stat"><span>달리기 속도 · 추적 거리</span><b>${Math.round(st.speed)} · ${(st.range / T).toFixed(1)}칸</b></div>
       <h3>사료 (먹이면 경험치)</h3>`;
     for (const k in DOG_FOODS) {
