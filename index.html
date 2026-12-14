@@ -135,8 +135,6 @@ input[type=text] { font: inherit; color: var(--txt); background: #0b0c12; border
 #cv3 { position: absolute; display: none; background: #000; }
 .scopebtn { position: absolute; display: none; right: max(92px, calc(env(safe-area-inset-right) + 82px)); bottom: max(110px, calc(env(safe-area-inset-bottom) + 104px)); width: 62px; height: 40px; border-radius: 10px; padding: 0; font-size: 12px; background: rgba(31,35,51,.75); border: 2px solid rgba(160,200,255,.55); touch-action: none; }
 .buildbtn { position: absolute; display: none; left: 50%; transform: translateX(-50%); bottom: max(84px, calc(env(safe-area-inset-bottom) + 78px)); padding: 9px 16px; border-radius: 10px; font-size: 13px; font-weight: 700; color: #fff; background: rgba(40,110,60,.85); border: 2px solid #6fdc6f; touch-action: none; z-index: 3; }
-.raidbtn { padding: 6px 12px; border-radius: 10px; font-weight: 700; color: #fff; background: #a02020; border: 2px solid #ff6050; animation: raidp .8s infinite alternate; }
-@keyframes raidp { to { background: #d83a2a; box-shadow: 0 0 12px rgba(255,80,60,.7); } }
 .buildbtn.poor { background: rgba(110,45,40,.85); border-color: #e07060; }
 .scopebtn.on { background: rgba(60,120,200,.75); border-color: #bfe0ff; }
 .firebtn { position: absolute; display: none; right: max(92px, calc(env(safe-area-inset-right) + 82px)); bottom: max(22px, env(safe-area-inset-bottom)); width: 78px; height: 78px; border-radius: 50%; padding: 0; font-size: 14px; background: rgba(170,50,35,.55); border: 2px solid rgba(255,140,120,.7); touch-action: none; }
@@ -214,7 +212,6 @@ textarea { width: 100%; height: 80px; background: #0b0c12; color: var(--txt); bo
       <div class="chip lv"><b id="hLv">Lv 1</b><div class="bar"><i id="hXp"></i></div><span id="hPts" class="dot hidden">!</span></div>
       <div class="chip cr">◈ <b id="hCr">0</b></div>
       <div class="chip grade" id="hGrade">창고 ★</div>
-      <button class="raidbtn hidden" id="bRaid">⚠ 무기창고 습격!</button>
       <button class="icon" id="bSettings" title="설정">⚙</button>
     </div>
     <div class="bottombar">
@@ -756,15 +753,6 @@ const DEFENSE = {
   turret: { range: 140, rate: 3, dmg: 5, lvl: 0.15, speed: 380, spread: 0.06 },
   rewardMul: 1.3,                                     // reward vs. a normal mission of the same level
 };
-// armory raid (v4.8): after a mission, sometimes; fought in the decorated armory with the HQ-defense rules (DEFENSE)
-const RAID = {
-  chance: 0.3, minLvl: 2,                           // chance after each finished mission from player Lv2 (one raid at a time)
-  waves: 3, wavePerLvl: 5, maxWaves: 5,             // waves = 3 + level / 5 (at most 5)
-  lossPct: 0.1, lossMax: 3000,                      // failing: lose 10% of the credits (at most 3000)
-  rewardMul: 1.2,
-  deadline: 2,                                      // v4.9: left alone for this many other missions -> the armory is looted
-  ignorePct: 0.15, ignoreMax: 4500,                 // looted while left alone: 15% of the credits (at most 4500)
-};
 const DEFENSE_NAMES = ['통신 기지 사수', '최후 방어선', '전방 지휘소 방어', '본부 농성', '철벽 작전'];
 const FIELD_CHANCE = 0.4;     // share of offered missions that are ground missions
 const HELI_ETA = 12;          // seconds from calling the helicopter at the landing zone until it lands
@@ -1209,7 +1197,6 @@ function newSave() {
     mods: [],
     camp: { done: {}, cleared: {}, claimed: [] },
     dog: { name: '렉스', lvl: 1, xp: 0, fur: 'brown', collar: '#c0392b' },
-    raid: null,   // v4.8: pending armory raid { seed, at }
   };
 }
 
@@ -1230,6 +1217,7 @@ function migrate(s) {
   if (s.supplies && s.supplies.flare === undefined) s.supplies.flare = 2;   // v2.7: flares (gift for existing saves)
   // v4.3: gear no longer has per-second regeneration -> drop it from owned items
   (s.inv || []).forEach(it => { if (it && it.stats && 'regen' in it.stats) delete it.stats.regen; if (it && it.name === '재생 칩') it.name = '전술 칩'; });
+  delete s.raid;   // v5.0: armory raid removed
   return s;
 }
 let _saveTimer = 0;
@@ -1442,7 +1430,7 @@ const SFX = (() => {
 // ===================================================================
 const VW = 400, VH = 225;
 const TILE_FLOOR = 0, TILE_WALL = 1, TILE_CRATE = 2, TILE_GEN = 3, TILE_BARREL = 4, TILE_DOOR = 5, TILE_ALARM = 6;
-const TILE_HQ = 7, TILE_BARRI = 8, TILE_TURRET = 9, TILE_FURN = 10;   // HQ defense / armory raid furniture (defense.js)
+const TILE_HQ = 7, TILE_BARRI = 8, TILE_TURRET = 9;   // HQ defense (defense.js)
 let M = null; // current mission
 
 // ---------------- map generation ----------------
@@ -1501,7 +1489,7 @@ function bfs(tiles, W, H, sx, sy, passable) {
 
 // ---------------- mission setup ----------------
 function startMission(def) {
-  const field = def.kind === 'field', dfn = def.kind === 'defense', g = field ? genField(def) : dfn ? (def.raid ? genRaid(def) : genDefense(def)) : genMap(def), r = g.r, L = def.level;
+  const field = def.kind === 'field', dfn = def.kind === 'defense', g = field ? genField(def) : dfn ? genDefense(def) : genMap(def), r = g.r, L = def.level;
   const th = field ? FIELD_THEME : MISSION_THEMES[def.theme];
   const { W, H, tiles } = g;
   const m = {
@@ -2287,13 +2275,9 @@ function finishMission(m) {
   refreshOffers(true);
   saveGame(true);
   const dog = dogFinish(m, win);
-  let raidLoss = 0, raidAlert = false, raidLooted = 0, raidLeftN = 0;
-  if (m.def.raid) { S.raid = null; if (!win) { raidLoss = Math.min(RAID.lossMax, Math.round(S.credits * RAID.lossPct)); S.credits -= raidLoss; } }
-  else if (S.raid) { raidLooted = raidTick(); raidLeftN = raidLeft(); }
-  else raidAlert = raidRoll(m);
   const camp = m.def.camp ? campFinish(m, win) : null;
   saveGame(true);
-  UI.showResult({ win, cr, xp, ups, items: kept, soldCr, kills: m.kills, time: m.time, name: m.def.name, level: m.L, dog, mods: ms.kept, camp, hqLost: !!(m.dfn && m.dfn.lost), raid: !!m.def.raid, raidLoss, raidAlert, raidLooted, raidLeftN });
+  UI.showResult({ win, cr, xp, ups, items: kept, soldCr, kills: m.kills, time: m.time, name: m.def.name, level: m.L, dog, mods: ms.kept, camp, hqLost: !!(m.dfn && m.dfn.lost) });
 }
 
 // ---------------- rendering ----------------
@@ -2315,7 +2299,7 @@ function renderMission(ctx, m, t) {
     else if (tt === TILE_DOOR) doorF(ctx, i * FT, j * FT, t);
     else if (tt === TILE_ALARM) alarmF(ctx, i * FT, j * FT, t, m.alarm && m.alarm.on, m.crateHp[k] / INTERACT.alarmHp);
     else if (tt === TILE_GEN) { const g = m.gens.find(o => o.tx === i && o.ty === j); if (g) generatorF(ctx, i * FT, j * FT, t, g.hp / g.maxHp, g.flash > 0); }
-    else if (tt >= TILE_HQ && tt !== TILE_FURN) defTileF(ctx, m, i, j, tt, t);
+    else if (tt >= TILE_HQ) defTileF(ctx, m, i, j, tt, t);
   }
   if (!m.field && !m.dfn) exitF(ctx, m.exit.tx * FT, m.exit.ty * FT, m.exit.active, t);
   ctx.restore();
@@ -2483,7 +2467,7 @@ function renderMinimap(ctx, m, t) {
   for (let j = 0; j < m.H; j++) for (let i = 0; i < m.W; i++) {
     const k = j * m.W + i; if (!m.explored[k]) continue;
     const tt = m.tiles[k];
-    ctx.fillStyle = tt === TILE_WALL ? (m.field ? (m.deco[k] === W_BLD ? '#8b8478' : '#16331a') : '#59607a') : tt === TILE_CRATE ? '#6e4b2a' : tt === TILE_GEN ? '#ff5544' : tt === TILE_BARREL ? '#d04020' : tt === TILE_DOOR ? '#e0b020' : tt === TILE_HQ ? '#3fb8ff' : tt === TILE_BARRI ? '#a08050' : tt === TILE_TURRET ? '#6fdc6f' : tt === TILE_FURN ? '#7a5a3a' : tt === TILE_ALARM ? ((t * 3 | 0) % 2 && m.alarm && m.alarm.on ? '#ffffff' : '#ff3060') : m.field ? '#46573a' : '#1f2230';
+    ctx.fillStyle = tt === TILE_WALL ? (m.field ? (m.deco[k] === W_BLD ? '#8b8478' : '#16331a') : '#59607a') : tt === TILE_CRATE ? '#6e4b2a' : tt === TILE_GEN ? '#ff5544' : tt === TILE_BARREL ? '#d04020' : tt === TILE_DOOR ? '#e0b020' : tt === TILE_HQ ? '#3fb8ff' : tt === TILE_BARRI ? '#a08050' : tt === TILE_TURRET ? '#6fdc6f' : tt === TILE_ALARM ? ((t * 3 | 0) % 2 && m.alarm && m.alarm.on ? '#ffffff' : '#ff3060') : m.field ? '#46573a' : '#1f2230';
     ctx.fillRect(ox + i * s, oy + j * s, s, s);
   }
   m.gens.forEach(g => { ctx.fillStyle = '#ff5544'; ctx.fillRect(ox + g.tx * s, oy + g.ty * s, s, s); });
@@ -3269,119 +3253,17 @@ function genDefense(def) {
   };
 }
 
-// ---------------- armory raid (v4.8): the decorated armory itself is the map ----------------
-// room tile (i, j) -> map (RX + i, RY + j); room row 0 is the back wall. Doors: south (into a yard), west, east.
-// Furniture ('obj') blocks like crates (TILE_FURN), rugs are painted on the floor, wall items hang on the back wall.
-// The weapons locker (TILE_HQ) goes on the free 2x2 spot nearest the middle of the room.
-function makeRaid() {
-  const R = RAID, level = S.lvl, seed = (S.raid && S.raid.seed) || 1;
-  const waves = Math.min(R.maxWaves, R.waves + Math.floor(level / R.wavePerLvl));
-  return { kind: 'defense', raid: true, seed, level, theme: 0, name: '무기창고 습격',
-    goals: [{ type: 'defend', need: waves, got: 0 }],
-    rewardCr: Math.round((250 + level * 160) * R.rewardMul), rewardXp: Math.round((70 + level * 45) * R.rewardMul) };
-}
-function genRaid(def) {
-  const r = rnd32(def.seed * 17 + 3), W = 40, H = 28, RX = 8, RY = 5, tiles = new Uint8Array(W * H).fill(TILE_WALL);
-  const rect = (x, y, w, h, v) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) if (i > 0 && j > 0 && i < W - 1 && j < H - 1) tiles[j * W + i] = v === undefined ? TILE_FLOOR : v; };
-  rect(RX, RY + 1, ROOM_W, ROOM_H - 1);                    // armory floor x 8..31 / y 6..15
-  rect(19, 16, 2, 3); rect(3, 19, 34, 7);                 // south door -> yard
-  rect(3, 10, 5, 2); rect(1, 8, 3, 6);                    // west door -> bay
-  rect(32, 10, 5, 2); rect(36, 8, 3, 6);                  // east door -> bay
-  const K = (i, j) => j * W + i, keep = new Set([K(19, 15), K(20, 15), K(8, 10), K(8, 11), K(31, 10), K(31, 11)]);   // just inside the doors
-  // furniture
-  const furn = [];
-  (S.room.items || []).forEach(o => {
-    const f = FURNITURE[o.id]; if (!f) return;
-    const e = { o, x: RX + o.x, y: RY + o.y, w: f.w, h: f.h, layer: f.layer, tiles: [] };
-    if (f.layer === 'obj') {
-      for (let b = 0; b < f.h; b++) for (let a = 0; a < f.w; a++) e.tiles.push(K(e.x + a, e.y + b));
-      if (e.tiles.some(k => keep.has(k) || tiles[k] !== TILE_FLOOR)) return;   // in a doorway / off the floor: left out
-      e.tiles.forEach(k => { tiles[k] = TILE_FURN; });
-    }
-    furn.push(e);
-  });
-  const free = (i, j) => tiles[K(i, j)] === TILE_FLOOR && !keep.has(K(i, j));
-  const drop = e => { e.tiles.forEach(k => { tiles[k] = TILE_FLOOR; }); e.skip = true; };
-  // weapons locker: free 2x2 nearest the middle (furniture moved out of the way if the room is full)
-  let best = null, bd = 1e9;
-  for (let j = RY + 2; j <= RY + ROOM_H - 4; j++) for (let i = RX + 1; i <= RX + ROOM_W - 3; i++) {
-    if (!(free(i, j) && free(i + 1, j) && free(i, j + 1) && free(i + 1, j + 1))) continue;
-    const d = (i + 1 - 20) ** 2 + (j + 1 - 11) ** 2 * 1.5 + r() * 0.5; if (d < bd) { bd = d; best = [i, j]; }
-  }
-  if (!best) { best = [19, 10]; furn.forEach(e => { if (e.tiles.some(k => [K(19, 10), K(20, 10), K(19, 11), K(20, 11)].includes(k))) drop(e); }); }
-  const [vx, vy] = best;
-  rect(vx, vy, 2, 2, TILE_HQ);
-  // turret pads near the locker
-  const used = new Set(), turret = [];
-  for (const [ox, oy] of [[-5, -3], [6, -3], [-5, 4], [6, 4]]) {
-    let p = null, pd = 1e9;
-    for (let j = RY + 1; j < RY + ROOM_H; j++) for (let i = RX; i < RX + ROOM_W; i++) {
-      if (!free(i, j) || used.has(K(i, j)) || Math.abs(i - vx - 0.5) < 2 && Math.abs(j - vy - 0.5) < 2) continue;
-      const d = (i - vx - ox) ** 2 + (j - vy - oy) ** 2; if (d < pd) { pd = d; p = [i, j]; }
-    }
-    if (p) { turret.push(p); used.add(K(p[0], p[1])); for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) used.add(K(p[0] + a, p[1] + b)); }
-  }
-  const bays = [[2, 11], [37.5, 11], [5, 23], [35, 23]];
-  let sx = vx, sy = vy + 2; if (!free(sx, sy)) { sy = vy - 1; if (!free(sx, sy)) { sx = vx - 1; sy = vy; } }
-  // every bay, the start and the pads must reach the locker: otherwise take furniture out, nearest the locker first
-  const reach = () => {
-    const d = new Int16Array(W * H).fill(-1), q = []; for (let j = vy; j < vy + 2; j++) for (let i = vx; i < vx + 2; i++) { d[K(i, j)] = 0; q.push(K(i, j)); }
-    for (let h = 0; h < q.length; h++) { const c = q[h]; for (const n of [c - 1, c + 1, c - W, c + W]) if (n >= 0 && n < W * H && d[n] < 0 && tiles[n] === TILE_FLOOR) { d[n] = 1; q.push(n); } }
-    return bays.every(([i, j]) => d[K(i | 0, j | 0)] >= 0) && d[K(sx, sy)] >= 0 && turret.every(([i, j]) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => d[K(i + a, j + b)] >= 0));
-  };
-  const objs = furn.filter(e => e.layer === 'obj' && !e.skip).sort((a, b) => ((a.x - vx) ** 2 + (a.y - vy) ** 2) - ((b.x - vx) ** 2 + (b.y - vy) ** 2));
-  while (!reach() && objs.length) drop(objs.shift());
-  const start = { x: RX, y: RY + 1, w: ROOM_W, h: ROOM_H - 1, cx: sx, cy: sy };
-  return {
-    W, H, tiles, rooms: [start], start, exitRoom: start, r,
-    dfn: {
-      hq: { x: (vx + 1) * T, y: (vy + 1) * T },
-      bays: bays.map(([i, j]) => ({ x: i * T + (Number.isInteger(i) ? 8 : 0), y: j * T + 8 })),
-      barri: [[[19, 16], [20, 16]], [[7, 10], [7, 11]], [[32, 10], [32, 11]]],
-      turret,
-    },
-    raid: { RX, RY, furn: furn.filter(e => !e.skip) },
-  };
-}
-// after a finished mission: sometimes raiders hit the armory (stays until it is fought off)
-function raidLeft() { return S.raid ? (S.raid.left == null ? RAID.deadline : S.raid.left) : 0; }   // missions left before a pending raid loots the armory (old saves: full)
-// a pending raid not defended: each other finished mission counts down; at 0 the armory is looted -> credits lost
-function raidTick() {
-  if (!S.raid) return 0;
-  S.raid.left = raidLeft() - 1;
-  if (S.raid.left > 0) return 0;
-  S.raid = null;
-  const loss = Math.min(RAID.ignoreMax, Math.round(S.credits * RAID.ignorePct)); S.credits -= loss;
-  return loss;
-}
-function raidRoll(m) {
-  if (!S || S.raid || m.def.raid || S.lvl < RAID.minLvl || Math.random() >= RAID.chance) return false;
-  S.raid = { seed: (Math.random() * 1e9) >>> 0, at: Date.now(), left: RAID.deadline };
-  return true;
-}
-
 // ---------------- setup ----------------
 function defenseInit(m, g) {
-  const D = DEFENSE, hp = Math.round(D.hqHp * (1 + D.hqLvl * (m.L - 1))), raid = !!g.raid;
+  const D = DEFENSE, hp = Math.round(D.hqHp * (1 + D.hqLvl * (m.L - 1)));
   const pad = (kind, tiles) => ({ kind, tiles, built: false, x: tiles.reduce((a, t) => a + t[0], 0) / tiles.length * T + 8, y: tiles.reduce((a, t) => a + t[1], 0) / tiles.length * T + 8 });
   m.dfn = {
-    phase: 'prep', t: D.prep, wave: 0, waves: m.goals[0].need, queue: [], spawnT: 0, bi: 0, flowT: 0, flow: null, raid, hqName: raid ? '무기 보관함' : '본부',
+    phase: 'prep', t: D.prep, wave: 0, waves: m.goals[0].need, queue: [], spawnT: 0, bi: 0, flowT: 0, flow: null, hqName: '본부',
     bays: g.dfn.bays, hq: { hp, maxHp: hp, x: g.dfn.hq.x, y: g.dfn.hq.y, flash: 0 }, turrets: [], warnT: -99, lost: false,
     pads: g.dfn.barri.map(t => pad('barri', t)).concat(g.dfn.turret.map(t => pad('turret', [t]))),
   };
-  if (raid) {   // the armory as decorated: floor + rugs painted on the background, furniture drawn in renderDefense / defSprites3d
-    m.furn = g.raid.furn;
-    const bx = m.bg.getContext('2d'), { RX, RY } = g.raid;
-    bx.drawImage(roomFloorCanvas(), RX * FT, RY * FT);
-    bx.save(); bx.scale(RS, RS);
-    m.furn.filter(e => e.layer === 'floor').forEach(e => drawFurnitureHi(bx, e.o, e.x * T, e.y * T, 0, resolveDisp(e.o)));
-    bx.restore();
-  }
   defFlow(m);
-  UI.radio(raid
-    ? [['관제', `무기창고에 침입자다! 문 세 곳으로 몰려온다. ${D.prep}초 뒤 공격, 모두 ${m.dfn.waves}차례.`],
-       ['관제', '무기 보관함이 털리면 크레딧을 잃는다. 노란 패드에 [설치]로 포탑과 바리케이드를 세워라.']]
-    : [['관제', `본부 방어 작전. ${D.prep}초 뒤 사방에서 공격이 시작된다. 모두 ${m.dfn.waves}차례.`],
+  UI.radio([['관제', `본부 방어 작전. ${D.prep}초 뒤 사방에서 공격이 시작된다. 모두 ${m.dfn.waves}차례.`],
        ['관제', '바닥의 노란 패드에 서서 [설치]를 누르면 포탑이나 바리케이드를 세울 수 있다. 본부를 지켜라.']]);
 }
 
@@ -3419,7 +3301,7 @@ function defenseUpdate(m, dt) {
     }
     if (!f.queue.length && !m.enemies.length) {   // wave held
       goalProgress(m, 'defend', 1);
-      if (f.wave >= f.waves) { m.state = 'win'; m.endT = 1.4; SFX.play('exit'); UI.toast(`<b style="color:#4fe08a">${f.raid ? '무기창고 방어' : '본부 방어'} 성공!</b> 모든 공격을 막아 냈습니다`, 3000); return; }
+      if (f.wave >= f.waves) { m.state = 'win'; m.endT = 1.4; SFX.play('exit'); UI.toast(`<b style="color:#4fe08a">본부 방어 성공!</b> 모든 공격을 막아 냈습니다`, 3000); return; }
       f.phase = 'gap'; f.t = D.gap; SFX.play('levelup');
       UI.toast(`<b style="color:#4fe08a">${f.wave}차 공격을 막았습니다</b> — ${D.gap}초 뒤 다음 공격. 포탑·바리케이드를 보강하세요`, 3500);
     }
@@ -3513,10 +3395,10 @@ function defHit(m, i, j, dmg) {
   if (t === TILE_HQ) {
     f.hq.hp -= dmg; f.hq.flash = 0.12;
     addFloat(m, f.hq.x + (Math.random() - 0.5) * 14, f.hq.y - 14, Math.round(dmg), '#ff9a5a');
-    if (m.time - f.warnT > 8 && f.hq.hp > 0) { f.warnT = m.time; SFX.play('alert'); UI.toast(`<b style="color:#ff5050">⚠ ${f.hqName}${f.raid ? '이' : '가'} 공격받고 있습니다!</b>`, 2200); }
+    if (m.time - f.warnT > 8 && f.hq.hp > 0) { f.warnT = m.time; SFX.play('alert'); UI.toast(`<b style="color:#ff5050">⚠ ${f.hqName}가 공격받고 있습니다!</b>`, 2200); }
     if (f.hq.hp <= 0) {
       f.hq.hp = 0; f.lost = true; m.state = 'lost'; m.endT = 2;
-      blastFx(m, f.hq.x, f.hq.y, 40); SFX.play('boom'); UI.toast(`<b style="color:#ff5050">${f.hqName}${f.raid ? '이 털렸습니다' : '가 파괴되었습니다'}</b>`, 3000);
+      blastFx(m, f.hq.x, f.hq.y, 40); SFX.play('boom'); UI.toast(`<b style="color:#ff5050">${f.hqName}가 파괴되었습니다</b>`, 3000);
     }
   } else if (t === TILE_BARRI) {
     m.crateHp[k] -= dmg;
@@ -3579,7 +3461,7 @@ function defTileF(ctx, m, i, j, tt, t) {
   const x = i * FT, y = j * FT, k = j * m.W + i;
   if (tt === TILE_HQ) {
     if (m.tiles[k - 1] === TILE_HQ || m.tiles[k - m.W] === TILE_HQ) return;   // drawn once from the top-left tile
-    (m.dfn && m.dfn.raid ? vaultF : hqF)(ctx, x, y, t, m.dfn ? m.dfn.hq.hp / m.dfn.hq.maxHp : 1, m.dfn && m.dfn.hq.flash > 0);
+    hqF(ctx, x, y, t, m.dfn ? m.dfn.hq.hp / m.dfn.hq.maxHp : 1, m.dfn && m.dfn.hq.flash > 0);
   } else if (tt === TILE_BARRI) barriF(ctx, x, y, m.crateHp[k] / (DEFENSE.barriHp * (1 + DEFENSE.barriLvl * (m.L - 1))));
   else if (tt === TILE_TURRET) turretBaseF(ctx, x, y);
 }
@@ -3595,16 +3477,6 @@ function hqF(ctx, x, y, t, frac, flash) {   // 2x2 tiles (64 fine px)
   // antenna dish
   px1(ctx, x + 40, y + 44, 14, 10, '#55596b'); px1(ctx, x + 42, y + 46, 10, 6, '#8d93a8'); px1(ctx, x + 46, y + 40, 2, 6, '#c8ccd8');
   // health strip
-  px1(ctx, x + 6, y + 58, 52, 3, '#000'); px1(ctx, x + 6, y + 58, Math.round(52 * lv), 3, lv > 0.35 ? '#4fe08a' : '#ff5040');
-}
-function vaultF(ctx, x, y, t, frac, flash) {   // armory raid: steel weapons locker, 2x2 tiles
-  px1(ctx, x + 1, y + 2, 62, 61, '#0b0b12');
-  px1(ctx, x + 2, y + 3, 60, 59, flash ? '#ffffff' : '#55596b'); px1(ctx, x + 2, y + 3, 60, 4, '#8d93a8'); px1(ctx, x + 2, y + 56, 60, 6, '#33374a');
-  px1(ctx, x + 6, y + 10, 25, 42, '#3a3e4e'); px1(ctx, x + 33, y + 10, 25, 42, '#3a3e4e'); px1(ctx, x + 31, y + 10, 2, 42, '#1b1c22');
-  for (let k = 0; k < 3; k++) { px1(ctx, x + 9, y + 14 + k * 12, 19, 3, '#6b6b85'); px1(ctx, x + 36, y + 14 + k * 12, 19, 3, '#6b6b85'); }
-  px1(ctx, x + 24, y + 26, 16, 14, '#1b1c22'); px1(ctx, x + 26, y + 28, 12, 10, '#e0b020'); px1(ctx, x + 31, y + 30, 2, 6, '#1b1c22');
-  const lv = Math.max(0, frac), blink = (t * 2 | 0) % 2;
-  px1(ctx, x + 50, y + 6, 4, 3, blink ? (lv > 0.35 ? '#4fe08a' : '#ff3030') : '#2a3a2a');
   px1(ctx, x + 6, y + 58, 52, 3, '#000'); px1(ctx, x + 6, y + 58, Math.round(52 * lv), 3, lv > 0.35 ? '#4fe08a' : '#ff5040');
 }
 function barriF(ctx, x, y, frac) {
@@ -3625,10 +3497,6 @@ function turretBaseF(ctx, x, y) {
 // world units: build pads, turret heads (turn toward the target)
 function renderDefense(ctx, m, t) {
   const f = m.dfn, p = m.player;
-  if (m.furn) {   // armory raid: wall items on the back wall, then furniture from the back to the front
-    m.furn.filter(e => e.layer === 'wall').forEach(e => drawFurnitureHi(ctx, e.o, e.x * T, e.y * T, t, resolveDisp(e.o)));
-    m.furn.filter(e => e.layer === 'obj').sort((a, b) => (a.y + a.h) - (b.y + b.h)).forEach(e => drawFurnitureHi(ctx, e.o, e.x * T, e.y * T, t, resolveDisp(e.o)));
-  }
   f.pads.forEach(pd => {
     if (defPadBuilt(m, pd)) return;
     const near = Math.hypot(pd.x - p.x, pd.y - p.y) < DEFENSE.padReach, a = near ? 1 : 0.7 + 0.2 * Math.sin(t * 3);
@@ -3654,11 +3522,6 @@ function renderDefense(ctx, m, t) {
 // ---------------- first person: turret heads, HQ light, pad markers ----------------
 function defSprites3d(m, t) {
   const f = m.dfn, hc = defTurretHead();
-  if (m.furn) m.furn.forEach(e => {   // armory raid: furniture stands up like in the 3D walk (room3d.js)
-    if (e.layer !== 'obj') return;
-    const sc = ROOM3D.scale, x = (e.x + e.w / 2) * T, z = (e.y + e.h / 2) * T;
-    f3Sprite(furnitureHi(e.o.id, resolveDisp(e.o), t), x, -8 * sc, z, sc); f3Shade(x, z, e.w * T * 0.9);
-  });
   f.turrets.forEach(tu => {
     f3Sprite(hc, tu.x, 6, tu.y, 1);
     if (tu.fl > 0) f3Glow(tu.x + Math.cos(tu.ang) * 7, 9, tu.y + Math.sin(tu.ang) * 7, 5, 1, 0.9, 0.5, 1);
@@ -4287,8 +4150,6 @@ const UI = {
     $('hXp').style.width = Math.min(100, S.xp / xpNeed(S.lvl) * 100) + '%';
     $('hCr').textContent = fmt(S.credits);
     $('hPts').classList.toggle('hidden', !S.points);
-    $('bRaid').classList.toggle('hidden', !S.raid);
-    if (S.raid) $('bRaid').textContent = `⚠ 무기창고 습격! · ${raidLeft()}회 남음`;
     const g = roomGrade();
     $('hGrade').innerHTML = `창고 ${'★'.repeat(g.grade)}<span style="color:#8d93a8;font-size:11px">${g.score}${g.next ? '/' + g.next : ''}점 · 보상 +${(g.grade - 1) * 5}%</span>`;
   },
@@ -4644,8 +4505,6 @@ const UI = {
     if (tab === 'camp') return ['출격 — 작전 지도', top + this.p_camp()];
     refreshOffers();
     let h = top + '<div class="s" style="margin-bottom:8px">목표를 모두 달성한 뒤 초록색 출구로 나가면 성공입니다. 지상 작전은 헬기로 강하하고, 착륙 지점(H)에서 헬기를 불러 탑승하면 성공입니다. 본부 방어는 몰려오는 공격을 모두 막으면 성공, 본부가 부서지면 실패입니다. 쓰러지면 획득한 크레딧·경험치의 절반만 남고 장비는 잃습니다.</div>';
-    if (S.raid) h += `<div class="row" style="border-color:#ff6050"><div class="grow"><div class="t" style="color:#ff7060">⚠ 무기창고 습격</div>
-        <div class="s">꾸민 무기창고에 적이 쳐들어왔습니다. 무기 보관함을 지키세요 — 실패하면 크레딧 ${Math.round(RAID.lossPct * 100)}%(최대 ◈${fmt(RAID.lossMax)})를 잃습니다. <b style="color:#ff7060">다른 임무를 ${raidLeft()}번 더 마치면</b> 그냥 털려서 ${Math.round(RAID.ignorePct * 100)}%(최대 ◈${fmt(RAID.ignoreMax)})를 잃습니다</div></div><button class="go" data-a="raidgo">방어</button></div>`;
     S.offers.forEach((o, i) => {
       const diff = o.level - S.lvl, col = diff >= 2 ? 'var(--bad)' : diff >= 0 ? 'var(--acc)' : 'var(--good)';
       h += `<div class="row"><div class="grow"><div class="t">${o.name} <span style="color:${col}">권장 Lv ${o.level}</span></div>
@@ -4656,7 +4515,6 @@ const UI = {
       <button class="small" data-a="mreroll" style="margin-top:8px">다른 임무 보기</button>`;
     return ['출격 — 자유 출격', h];
   },
-  a_raidgo() { if (!S.raid) return; this.closeModal(); Game.startMission(makeRaid()); },
   a_mgo(d) { const def = S.offers[+d.i]; this.closeModal(); Game.startMission(def); },
   a_mreroll() { refreshOffers(true); saveGame(); this.render(); },
 
@@ -4740,12 +4598,7 @@ const UI = {
       <div class="stat"><span>임무</span><b>${r.name} (Lv ${r.level})</b></div><div class="stat"><span>처치</span><b>${r.kills}</b></div><div class="stat"><span>소요 시간</span><b>${Math.floor(r.time / 60)}분 ${Math.floor(r.time % 60)}초</b></div>
       <div class="stat"><span>획득 크레딧</span><b style="color:var(--acc)">◈${fmt(r.cr)}</b></div><div class="stat"><span>획득 경험치</span><b style="color:var(--blue)">${fmt(r.xp)}</b></div>`;
     if (r.ups) h += `<div class="big2 win" style="font-size:20px">레벨 업! Lv ${S.lvl} <span class="s">(능력치 포인트 +${r.ups * 3})</span></div>`;
-    if (r.hqLost) h += `<div class="s" style="margin-top:8px;color:#ff7060">${r.raid ? '무기 보관함이 털렸습니다' : '본부가 파괴되었습니다'}.</div>`;
-    if (r.raidLoss) h += `<div class="stat"><span>도둑맞은 크레딧</span><b style="color:#ff7060">-◈${fmt(r.raidLoss)}</b></div>`;
-    if (r.raid && r.win) h += '<div class="s" style="margin-top:8px;color:#4fe08a">무기창고를 지켜 냈습니다.</div>';
-    if (r.raidAlert) h += '<div class="big2 lose" style="font-size:18px;margin-top:8px">⚠ 무기창고가 습격당하고 있습니다!</div><div class="s">기지 위쪽의 [무기창고 습격] 버튼으로 막으러 가세요. 다른 임무를 ' + RAID.deadline + '번 더 마칠 때까지 막지 않으면 털립니다.</div>';
-    if (r.raidLooted) h += `<div class="big2 lose" style="font-size:18px;margin-top:8px">무기창고를 비운 사이 털렸습니다!</div><div class="stat"><span>도둑맞은 크레딧</span><b style="color:#ff7060">-◈${fmt(r.raidLooted)}</b></div>`;
-    else if (r.raidLeftN) h += `<div class="s" style="margin-top:8px;color:#ff7060">⚠ 무기창고 습격을 아직 막지 않았습니다 — ${r.raidLeftN === 1 ? '다음 임무를 마치면 털립니다!' : '임무 ' + r.raidLeftN + '번 남음'}</div>`;
+    if (r.hqLost) h += `<div class="s" style="margin-top:8px;color:#ff7060">본부가 파괴되었습니다.</div>`;
     if (!r.win) h += '<div class="s" style="margin-top:8px">실패하여 크레딧·경험치의 절반만 받았고, 임무 중 주운 장비는 잃었습니다.</div>';
     if (r.camp) {
       const c = r.camp;
@@ -5021,12 +4874,7 @@ function f3PropCanvases() {
     P(26, 0, 12, 64, '#55596b'); P(26, 0, 12, 3, '#8d93a8'); P(31, 6, 2, 52, '#33374a');
   });
   const tur = mk('#0b0b12', P => { P(2, 2, 60, 60, '#4a4f63'); P(2, 2, 60, 5, '#7d849c'); for (const [a, b] of [[4, 8], [52, 8]]) P(a, b, 8, 50, '#e0b020'); for (let k = 0; k < 5; k++) P(4, 12 + k * 10, 8, 4, '#1b1c22'); });
-  const vault = mk('#0b0b12', P => {
-    P(2, 2, 60, 60, '#55596b'); P(2, 2, 60, 5, '#8d93a8'); P(2, 56, 60, 6, '#33374a'); P(6, 10, 25, 42, '#3a3e4e'); P(33, 10, 25, 42, '#3a3e4e'); P(31, 10, 2, 42, '#1b1c22');
-    for (let k = 0; k < 3; k++) { P(9, 14 + k * 12, 19, 3, '#6b6b85'); P(36, 14 + k * 12, 19, 3, '#6b6b85'); }
-    P(24, 26, 16, 14, '#1b1c22'); P(26, 28, 12, 10, '#e0b020'); P(31, 30, 2, 6, '#1b1c22');
-  });
-  F3.propC = { vault, [TILE_CRATE]: crate, [TILE_GEN]: gen, [TILE_BARREL]: barrel, [TILE_DOOR]: door, [TILE_ALARM]: alarm, [TILE_HQ]: hq, [TILE_BARRI]: barri, [TILE_TURRET]: tur };
+  F3.propC = { [TILE_CRATE]: crate, [TILE_GEN]: gen, [TILE_BARREL]: barrel, [TILE_DOOR]: door, [TILE_ALARM]: alarm, [TILE_HQ]: hq, [TILE_BARRI]: barri, [TILE_TURRET]: tur };
   return F3.propC;
 }
 // fine grain laid over the floor picture (aoMap: it only darkens): scratches and specks indoors, blades of grass outdoors.
@@ -5407,10 +5255,10 @@ function f3BuildProps(m) {
   const geos = {};
   for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
     const t = tiles[j * W + i], d = F3_PROP[t]; if (!d) continue;
-    const g = geos[t] || (geos[t] = f3Geo());   // (TILE_FURN has no box: the furniture stands up as a sprite)
+    const g = geos[t] || (geos[t] = f3Geo());
     f3Box(g, i * T + d[0], j * T + d[0], i * T + T - d[0], j * T + T - d[0], d[1] || F3.wallH, !!d[1]);
   }
-  for (const t in geos) { const mesh = f3Mesh(geos[t], f3Tex(+t === TILE_HQ && m.def && m.def.raid ? pc.vault : pc[t], true)); F3.props.push(mesh); F3.scene.add(mesh); }
+  for (const t in geos) { const mesh = f3Mesh(geos[t], f3Tex(pc[t], true)); F3.props.push(mesh); F3.scene.add(mesh); }
 }
 // ---------- ground missions: trees, rocks, helicopter ----------
 function f3PixArt(W, H, fn) {
@@ -6030,7 +5878,7 @@ function f3Radar(ctx, m, t) {
     if (i < 0 || j < 0 || i >= m.W || j >= m.H) continue;
     const k = j * m.W + i; if (!m.explored[k]) continue;
     const tt = m.tiles[k];
-    ctx.fillStyle = tt === TILE_WALL ? (m.field ? (m.deco[k] === W_BLD ? '#8b8478' : m.deco[k] === W_ROCK ? '#6a6e73' : '#1e4423') : '#59607a') : tt === TILE_CRATE ? '#6e4b2a' : tt === TILE_GEN ? '#ff5544' : tt === TILE_BARREL ? '#d04020' : tt === TILE_DOOR ? '#e0b020' : tt === TILE_ALARM ? '#ff3060' : tt === TILE_HQ ? '#3fb8ff' : tt === TILE_BARRI ? '#a08050' : tt === TILE_TURRET ? '#6fdc6f' : tt === TILE_FURN ? '#7a5a3a' : m.field ? 'rgba(70,87,58,0.6)' : 'rgba(60,66,90,0.55)';
+    ctx.fillStyle = tt === TILE_WALL ? (m.field ? (m.deco[k] === W_BLD ? '#8b8478' : m.deco[k] === W_ROCK ? '#6a6e73' : '#1e4423') : '#59607a') : tt === TILE_CRATE ? '#6e4b2a' : tt === TILE_GEN ? '#ff5544' : tt === TILE_BARREL ? '#d04020' : tt === TILE_DOOR ? '#e0b020' : tt === TILE_ALARM ? '#ff3060' : tt === TILE_HQ ? '#3fb8ff' : tt === TILE_BARRI ? '#a08050' : tt === TILE_TURRET ? '#6fdc6f' : m.field ? 'rgba(70,87,58,0.6)' : 'rgba(60,66,90,0.55)';
     ctx.fillRect(X(i), Y(j), s + 0.2, s + 0.2);
   }
   ctx.fillStyle = m.exit.active ? ((t * 3 | 0) % 2 ? '#4fe08a' : '#ffffff') : '#2a6a40'; ctx.fillRect(X(m.exit.tx) - 0.5, Y(m.exit.ty) - 0.5, s + 1, s + 1);
@@ -6573,7 +6421,6 @@ $('bSettings').addEventListener('click', () => UI.openPanel('settings'));
 $('bEdit').addEventListener('click', () => UI.enterEdit());
 $('bEditDone').addEventListener('click', () => UI.exitEdit());
 $('bWalk').addEventListener('click', () => walkEnter());
-$('bRaid').addEventListener('click', () => { SFX.init(); UI.a_raidgo(); });
 $('bWalkExit').addEventListener('click', () => walkExit());
 $('mClose').addEventListener('click', () => UI.closeModal());
 $('modal').addEventListener('click', e => { if (e.target === $('modal') && !['result', 'pause'].includes(UI.panel)) UI.closeModal(); });
