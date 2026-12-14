@@ -644,7 +644,9 @@ function weaponStats(key, lvl) {
     mag: Math.ceil(b.mag * (1 + 0.1 * lvl)), reload: b.reload * (1 - 0.03 * lvl)
   });
 }
-function upgradeCost(key, lvl) { return Math.round((200 + WEAPONS[key].price * 0.15) * Math.pow(1.55, lvl) / 10) * 10; }
+// v5.1: x1.55 per level up to +5, then only x1.3 per level (the top levels were out of reach)
+const UPGRADE_GROW = 1.55, UPGRADE_GROW_HI = 1.3, UPGRADE_HI_FROM = 5;
+function upgradeCost(key, lvl) { return Math.round((200 + WEAPONS[key].price * 0.15) * Math.pow(UPGRADE_GROW, Math.min(lvl, UPGRADE_HI_FROM)) * Math.pow(UPGRADE_GROW_HI, Math.max(0, lvl - UPGRADE_HI_FROM)) / 10) * 10; }
 
 // ---------- character ----------
 const STAT_INFO = {
@@ -653,7 +655,9 @@ const STAT_INFO = {
   agi: { name: '민첩', desc: '이동 속도 +3%, 연사 +2%' },
   def: { name: '방어', desc: '방어력 +3' },
 };
-function xpNeed(lvl) { return Math.round(60 * Math.pow(lvl, 1.55)); }
+// v5.1: was 60 x lvl^1.55 (about one mission per level, gear could not keep up) -> 1.5 to 3 missions per level
+const XP_BASE = 180, XP_POW = 1.5;
+function xpNeed(lvl) { return Math.round(XP_BASE * Math.pow(lvl, XP_POW)); }
 
 // ---------- gear ----------
 const GEAR_SLOTS = { helmet: '헬멧', armor: '방탄복', boots: '부츠', gadget: '장치' };
@@ -744,14 +748,14 @@ const UNIQUE_CHANCE = 0.35;   // chance that the unique enemy appears in a Lv5+ 
 const DEFENSE = {
   prep: 20, gap: 10,                                  // seconds before the first wave / between waves
   waves: 3, wavePerLvl: 4, maxWaves: 6,               // waves = 3 + level / 4 (at most 6)
-  base: 5, lvlN: 0.8, perWave: 3, spawnGap: 0.75,     // enemies per wave = 5 + 0.8 x level + 3 x (wave - 1), one every 0.75 s
+  base: 5, lvlN: 0.6, perWave: 3, spawnGap: 0.75,     // enemies per wave = 5 + 0.6 x level + 3 x (wave - 1), one every 0.75 s
   bruteLvl: 4,                                        // the last wave brings a brute from Lv4
   hqHp: 600, hqLvl: 0.15,                             // HQ health x (1 + 0.15 x (level - 1))
   aggro: 80, shootRange: 120, padReach: 30,           // enemies turn on the player within 80; ranged ones shoot the HQ from 120; build reach
-  turretCost: 300, barriCost: 120,                    // paid from the player's credits
+  turretCost: 150, barriCost: 80,                     // paid from the player's credits
   barriHp: 140, barriLvl: 0.15,
   turret: { range: 140, rate: 3, dmg: 5, lvl: 0.15, speed: 380, spread: 0.06 },
-  rewardMul: 1.3,                                     // reward vs. a normal mission of the same level
+  rewardMul: 1.8,                                     // reward vs. a normal mission of the same level (v5.1: 1.3 -> 1.8, building paid off only from Lv8)
 };
 const DEFENSE_NAMES = ['통신 기지 사수', '최후 방어선', '전방 지휘소 방어', '본부 농성', '철벽 작전'];
 const FIELD_CHANCE = 0.4;     // share of offered missions that are ground missions
@@ -1682,7 +1686,7 @@ function fire(m, ang) {
   const crit = () => Math.random() * 100 < ps.crit;
   if (st.beam) {
     const hit = new Set(); let x = mx, y = my, ex = x, ey = y;
-    for (let d = 0; d < st.range; d += 3) {
+    for (let d = -7; d < st.range; d += 3) {   // (from the body, so a point-blank enemy is hit)
       x = mx + Math.cos(ang) * d; y = my + Math.sin(ang) * d; ex = x; ey = y;
       const t = tileAt(m, x, y);
       if (t === TILE_WALL || t === TILE_DOOR) { if (t === TILE_WALL) wallMark(m, mx + Math.cos(ang) * (d - 3), my + Math.sin(ang) * (d - 3), x, y, 'burn'); break; }
@@ -1695,7 +1699,7 @@ function fire(m, ang) {
     for (let i = 0; i < n; i++) {
       const a = ang + (Math.random() - 0.5) * st.spread * Math.PI / 180, sp = st.speed * (st.flame ? (0.8 + Math.random() * 0.4) : 1);
       const c = crit();
-      m.bullets.push({ x: mx, y: my, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, dmg: st.dmg * ps.dmgMul * (c ? 2 : 1), crit: c, life: st.range / sp, from: 'p',
+      m.bullets.push({ x: p.x + Math.cos(a) * 2, y: p.y + Math.sin(a) * 2, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, dmg: st.dmg * ps.dmgMul * (c ? 2 : 1), crit: c, life: (st.range + 7) / sp, from: 'p',   // v5.1: starts at the body, not the muzzle (point-blank hits)
         pierce: !!st.pierce, explode: st.explode || 0, flame: !!st.flame, hit: st.pierce ? new Set() : null, key: w.key, burn: st.burn || 0, silent: st.silent || 0,
         snipe: !!st.snipe, far: st.far || 0, ox: mx, oy: my });
     }
@@ -2097,6 +2101,12 @@ function updateMission(m, dt, inp) {
     const a = m.enemies[i], b = m.enemies[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), min = a.r + b.r;
     if (!a.d.fly && !b.d.fly && d > 0 && d < min) { const push = (min - d) / 2 / d; moveCircle(m, a, -dx * push, -dy * push); moveCircle(m, b, dx * push, dy * push); }
   }
+  // v5.1: ground enemies cannot stand inside the player (they stop at arm's length and still hit) - both views
+  if (!p.riding) m.enemies.forEach(e => {
+    if (e.d.fly || e.holdT > 0) return;   // (pinned by the dog: stays put)
+    const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy), min = p.r + e.r;
+    if (d < min) { const a = d > 0.5 ? Math.atan2(dy, dx) : p.ang; moveCircle(m, e, Math.cos(a) * (min - d), Math.sin(a) * (min - d)); }
+  });
   // bullets & grenades
   updateBullets(m, dt);
   if (m.nades) updateGrenades(m, dt);
@@ -2801,9 +2811,9 @@ const DOG_BREEDS = {
 };
 // food (v4.5): bought and fed in the dog panel; the only way to level the dog
 const DOG_FOODS = {
-  basic:   { name: '일반 사료', price: 150, xp: 20 },
-  premium: { name: '고급 사료', price: 400, xp: 60 },
-  special: { name: '특제 사료', price: 1000, xp: 170 },
+  basic:   { name: '일반 사료', price: 100, xp: 20 },    // v5.1: prices -30% (150 / 400 / 1000)
+  premium: { name: '고급 사료', price: 280, xp: 60 },
+  special: { name: '특제 사료', price: 700, xp: 170 },
 };
 function dogBreed(d) { return DOG_BREEDS[(d || dogSave()).breed] || DOG_BREEDS.shepherd; }
 function dogFood(d) { d = d || dogSave(); d.food = Object.assign({ basic: 0, premium: 0, special: 0 }, d.food); return d.food; }
